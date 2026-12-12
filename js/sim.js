@@ -338,7 +338,12 @@ sim.take = (s, a) => {
   a.target = null;
   if (!it || it.prod !== p) { a.want.unshift(p); a.retries = (a.retries || 0) + 1; if (a.retries > 4) a.want.shift(); return; }
   if (a.browser) { if (Math.random() < .5) a.bub = { k: 'look', t: 1 }; return; }
-  if (it.broken || it.stock <= 0) { a.miss++; a.bub = { k: 'miss', t: 1.6 }; s.today.out[p] = (s.today.out[p] || 0) + 1; if (!(s.storage[p] > 0)) s.today.dry[p] = (s.today.dry[p] || 0) + 1; return; }
+  if (it.broken || it.stock <= 0) {
+    a.miss++; a.bub = { k: 'miss', t: 1.6 }; s.today.out[p] = (s.today.out[p] || 0) + 1;
+    if (it.broken) { s.today.brk = s.today.brk || {}; s.today.brk[p] = (s.today.brk[p] || 0) + 1; }
+    else if (!(s.storage[p] > 0)) s.today.dry[p] = (s.today.dry[p] || 0) + 1;
+    return;
+  }
   const price = s.prices[p];
   const r = price / sim.fair(s, p);
   const pBuy = r <= 1 ? 1 : U.clamp(1 - (r - 1) * 1.6, 0, 1);
@@ -932,14 +937,20 @@ sim.advice = s => {
   const n = H.length;
   const avg = f => n ? H.reduce((a, h) => a + (f(h) || 0), 0) / n : 0;
   if (n) {
+    /* Expositor vazio com mercadoria no depósito só acontece sem repositor trabalhando: o repositor
+       repõe bem mais rápido do que qualquer produto vende. Equipamento quebrado não conta (pede conserto)
+       e dias de falta do repositor também não. Só vale o que se repetiu em pelo menos 2 dos últimos
+       3 dias, contados depois da última mudança nos expositores do produto. A solução é um repositor:
+       expositor a mais não ajuda, porque ninguém leva a mercadoria do depósito até ele. */
+    const all = (s.hist || []).slice(-3), base = day - all.length;
     const empty = [];
-    for (const p of sim.offered(s)) {
-      // só conta quem achou o expositor vazio com mercadoria parada no depósito: falta de estoque o gerente resolve no pedido
-      const o = avg(h => (h.out[p] || 0) - ((h.dry || {})[p] || 0)), sold = avg(h => h.sold[p]);
-      if (o < 3) continue;
-      if (!hired('repositor')) { empty.push([p, o]); continue; }
-      const eq = sim.eqFor(s, p);
-      if (eq && fits(eq)) add({ id: 'eq-' + p, act: 'buy', eq, prod: p, cost: EQ(eq).p, t: `Mais espaço para ${P(p)}`, why: `${P(p)} está com muita procura: vende uns ${Math.round(sold)} por dia e ${Math.round(o)} clientes por dia encontram o expositor vazio. Mais um(a) ${EQ(eq).n.toLowerCase()} resolve.`, gain: o * s.prices[p] * .8, pri: 70 + Math.min(10, o) });
+    if (!hired('repositor')) for (const p of sim.offered(s)) {
+      const since = (s.pchg || {})[p] || 0;
+      const Hp = all.filter((h, i) => h.sold && (h.d || base + i) > since);
+      const miss = h => Math.max(0, (h.out[p] || 0) - ((h.dry || {})[p] || 0) - ((h.brk || {})[p] || 0));
+      if (Hp.filter(h => miss(h) >= 2).length < 2) continue;
+      const o = Hp.reduce((a, h) => a + miss(h), 0) / Hp.length;
+      if (o >= 3) empty.push([p, o]);
     }
     if (empty.length) {
       empty.sort((a, b) => b[1] - a[1]);
@@ -947,8 +958,19 @@ sim.advice = s => {
       const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1] : names[0];
       add({ id: 'h-repositor', act: 'hire', role: 'repositor', t: 'Contratar um repositor', why: `${list} ${names.length > 1 ? 'vivem' : 'vive'} acabando nos expositores, mesmo com mercadoria no depósito: uns ${Math.round(tot)} clientes por dia ficam sem. Um repositor reabastece o dia todo.`, pri: 85 });
     }
-    const ab = avg(h => h.aband), wq = avg(h => h.wq);
-    if (ab >= 2 || wq > 3.5) {
+    /* Depósito cheio: no último pedido o gerente não conseguiu trazer tudo. O que fica nos expositores
+       não ocupa o depósito, então mais um expositor do produto que ficou de fora aumenta o espaço da loja. */
+    const sh = s.short;
+    if (sh && sh.why === 'room' && day - sh.day <= 1) for (const [p, q] of sh.items) {
+      if (!sim.offered(s).has(p) || ((s.pchg || {})[p] || 0) >= sh.day) continue;
+      const eq = sim.eqFor(s, p);
+      if (!eq || !fits(eq)) continue;
+      add({ id: 'eq-' + p, act: 'buy', eq, prod: p, cost: EQ(eq).p, t: `Mais espaço para ${P(p)}`, why: `O depósito está cheio: no último pedido ficaram de fora ${q} un. de ${P(p)}, que pode acabar. O que fica nos expositores não ocupa o depósito, então mais um(a) ${EQ(eq).n.toLowerCase()} guarda mais ${EQ(eq).cap} un.`, pri: 64 + Math.min(10, q / 5) });
+    }
+    // fila: só dias com todos os atendentes trabalhando (fila de dia de falta não pede outro caixa), em pelo menos 2 dias
+    const HQ = H.filter(h => !(h.absR && h.absR.caixa)), longQ = h => h.aband >= 2 || h.wq > 3.5;
+    const ab = HQ.length ? HQ.reduce((a, h) => a + (h.aband || 0), 0) / HQ.length : 0;
+    if (HQ.filter(longQ).length >= 2) {
       const regs = sim.registers(s).length, people = s.staff.filter(e => e.role === 'caixa').length + (S.player.reg === s.id ? 1 : 0);
       if (people < regs) add({ id: 'h-caixa', act: 'hire', role: 'caixa', t: 'Contratar mais um atendente', why: `Tem caixa sem ninguém e a fila demora: uns ${Math.round(ab)} clientes por dia desistem e vão embora.`, pri: 80 });
       else if (fits('caixa')) add({ id: 'caixa', act: 'buy', eq: 'caixa', cost: EQ('caixa').p, t: 'Mais um balcão com caixa', why: `A fila está longa: uns ${Math.round(ab)} clientes por dia desistem. Com outro caixa (e mais um atendente) a fila anda.`, pri: 74 });
@@ -1073,10 +1095,11 @@ sim.daySummary = live => {
   const S = st(), d = S.day, day = live ? U.day(S.t) : U.day(S.t) - 1;
   const stores = S.stores.map(s => {
     const t = s.today, rent = s.owned ? 0 : s.rent / 7, mkt = t.mkt || 0, other = t.other || 0;
-    const outs = Object.entries(t.out || {}).filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p, n]) => [DZ.PRODUCTS[p].n, n]);
+    const brk = t.brk || {}, nbrk = Object.values(brk).reduce((n, v) => n + v, 0);
+    const outs = Object.entries(t.out || {}).map(([p, n]) => [p, n - (brk[p] || 0)]).filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p, n]) => [DZ.PRODUCTS[p].n, n]);
     return { id: s.id, n: s.name, biz: s.biz, dist: s.district, active: !!s.active, cust: t.cust, served: t.served, rev: t.rev, cogs: t.cogs, wages: t.wages,
       rent, mkt, other, ox: Object.assign({}, t.ox || {}), profit: t.rev - t.cogs - t.wages - rent - mkt - other,
-      sat: t.satN ? t.satSum / t.satN : null, rep: s.rep, aband: t.aband || 0, lost: t.lost || 0, noSeat: t.noSeat || 0,
+      sat: t.satN ? t.satSum / t.satN : null, rep: s.rep, aband: t.aband || 0, lost: t.lost || 0, noSeat: t.noSeat || 0, brk: nbrk,
       absent: s.staff.filter(e => e.absent).map(e => e.name), outs };
   });
   return { d: day, live: !!live, stores, gig: d.gig, rentPaid: d.rent, gx: Object.assign({}, d.gx || {}),
@@ -1105,7 +1128,8 @@ sim.onDay = () => {
     s.hist = s.hist || [];
     s.hist.push({ rev: t.rev, cogs: t.cogs, profit: t.rev - t.cogs - t.wages, cust: t.cust, sat: t.satN ? t.satSum / t.satN : null,
       sold: t.sold, out: t.out, dry: t.dry || {}, aband: t.aband, noSeat: t.noSeat, wq: t.waitN ? t.waitSum / t.waitN : 0, clean: t.cleanN ? t.cleanSum / t.cleanN : null,
-      rep: t.repN ? t.repSum / t.repN : s.rep });
+      rep: t.repN ? t.repSum / t.repN : s.rep, d: U.day(S.t) - 1, brk: t.brk || {}, noRep: !s.staff.some(e => e.role === 'repositor' && !e.absent),
+      absR: s.staff.filter(e => e.absent).reduce((m, e) => (m[e.role] = (m[e.role] || 0) + 1, m), {}) });
     if (s.hist.length > 14) s.hist.shift();
     s.yday = t;
     s.today = DZ.blankToday();
@@ -1285,6 +1309,7 @@ sim.place = (s, eq, x, y) => {
     const opts = e.holds.filter(p => DZ.BIZ[s.biz].prods[p]);
     opts.sort((a, b) => sim.dispCap(s, a) - sim.dispCap(s, b));
     it.prod = opts[0] || null;
+    sim.touchProd(s, it.prod);
   }
   s.items.push(it);
   sim.dirty(s);
@@ -1300,6 +1325,7 @@ sim.move = (s, it, x, y) => {
 sim.sell = (s, it) => {
   const S = st();
   if (it.prod && it.stock) s.storage[it.prod] = (s.storage[it.prod] || 0) + it.stock;
+  sim.touchProd(s, it.prod);
   S.cash += EQ(it.eq).p * .5;
   s.items = s.items.filter(i => i !== it);
   for (const a of s._ag || []) if (a.reg === it.id && a.st === 'queue') { a.reg = null; sim.toQueue(s, a); }
@@ -1308,9 +1334,12 @@ sim.sell = (s, it) => {
 sim.assignProd = (s, it, p) => {
   if (it.prod === p || (p && !DZ.BIZ[s.biz].prods[p])) return;
   if (it.prod && it.stock) s.storage[it.prod] = (s.storage[it.prod] || 0) + it.stock;
+  sim.touchProd(s, it.prod); sim.touchProd(s, p);
   it.stock = 0; it.prod = p;
   sim.dirty(s);
 };
+/* dia em que os expositores de um produto mudaram: o gerente só julga o espaço dele com dias depois disso */
+sim.touchProd = (s, p) => { if (p) { s.pchg = s.pchg || {}; s.pchg[p] = U.day(st().t); } };
 sim.repair = (s, it) => {
   const S = st(), c = Math.round(EQ(it.eq).p * .15);
   if (S.cash < c) return `O conserto custa ${U.money(c)}.`;

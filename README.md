@@ -42,7 +42,7 @@ a cada 30 s e ao fechar a aba).
   gerente só dela. Ele deixa as equipes 10% mais rápidas e, se faltar, nenhuma delas recebe pedido
   naquela noite. Calcula sozinho quanto manter de cada produto pelas vendas dos últimos dias
   (e pelos clientes que ficaram sem), faz os pedidos às 21h e sugere investimentos na aba
-  Loja: expositores para produtos com muita procura, caixas, mesas, lixeira, decoração,
+  Loja: expositores quando o depósito não comporta tudo, caixas, mesas, lixeira, decoração,
   ar-condicionado, contratações e consertos. Cada sugestão pode ser comprada e instalada
   com um toque, posicionada à mão ou adiada.
 - **Horário de funcionamento**: um gráfico mostra a previsão de lucro das vendas em cada hora

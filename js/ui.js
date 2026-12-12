@@ -405,6 +405,7 @@ P.resumo = () => {
     if (!o.active) flags.push(['mute', 'Ainda não abriu']);
     if (o.absent.length) flags.push(['bad', `${andList(o.absent)} ${plural(o.absent.length, 'faltou', 'faltaram')}`]);
     for (const [n, q] of o.outs) flags.push(['bad', `Faltou ${n} para ${q} clientes`]);
+    if (o.brk) flags.push(['bad', `${o.brk} ${plural(o.brk, 'cliente achou', 'clientes acharam')} um equipamento quebrado`]);
     if (o.aband >= 3) flags.push(['bad', `${o.aband} desistiram na fila`]);
     if (o.noSeat >= 3) flags.push(['', `${o.noSeat} ficaram sem lugar para sentar`]);
     for (const k of Object.keys(o.ox)) if (k === 'Multa da fiscalização') flags.push(['bad', 'Multa da fiscalização']);
@@ -571,7 +572,7 @@ UI.shortLine = s => {
   const list = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' e ' + parts[parts.length - 1] : parts[0];
   return `<p class="small warnline">${sh.why === 'cash'
     ? `No último pedido faltou dinheiro: ficaram de fora ${list}.`
-    : `No último pedido não coube tudo no depósito e nos expositores, e o gerente dividiu o espaço entre os produtos: ficaram de fora ${list}.${dead ? ` Produtos sem expositor ocupam ${dead} un. do depósito.` : ''} Um ponto maior ou menos tipos de produto resolvem.`}</p>`;
+    : `No último pedido não coube tudo no depósito e nos expositores, e o gerente dividiu o espaço entre os produtos: ficaram de fora ${list}.${dead ? ` Produtos sem expositor ocupam ${dead} un. do depósito.` : ''} Mais um expositor dos produtos que ficaram de fora (o que está nele não ocupa o depósito), um ponto maior ou menos tipos de produto resolvem.`}</p>`;
 };
 UI.mgrLine = (s, p) => {
   const avg = sim.avgSold(s, p), dry = sim.avgDry(s, p), t = sim.target(s, p);
