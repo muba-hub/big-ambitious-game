@@ -56,7 +56,7 @@ DZ.blankToday = () => ({ rev: 0, cogs: 0, wages: 0, cust: 0, served: 0, lost: 0,
 
 DZ.newGame = () => {
   const S = {
-    v: 1, nyc: true, t: 7 * 60, speed: 1, cash: 4000, debt: 0, energy: 100,
+    v: 1, nyc: true, mgrCover: true, t: 7 * 60, speed: 1, cash: 4000, debt: 0, energy: 100,
     player: { home: 'quarto', busy: null, reg: null },
     stores: [], nid: 1, districts: {}, candidates: [], history: [],
     day: DZ.blankDay(), week: { profit: 0 }, weather: 'sol', event: null,

@@ -501,12 +501,70 @@ sim.fx = (s, x, y, txt, col) => {
 };
 
 /* ---------------- equipe ---------------- */
+/* ---------------- gerente: cuida de até 3 lojas do mesmo bairro ---------------- */
+sim.MGR_MAX = 3;
+const ownMgr = s => s.staff.find(e => e.role === 'gerente');
+/* O gerente de uma loja: o contratado nela, ou o de outra loja do mesmo bairro que cuida dela. */
+sim.mgrOf = s => {
+  const own = ownMgr(s);
+  if (own) return own;
+  for (const o of st().stores) {
+    if (o === s || o.district !== s.district) continue;
+    const g = ownMgr(o);
+    if (g && (g.cover || []).includes(s.id)) return g;
+  }
+  return null;
+};
+sim.mgrOn = s => { const g = sim.mgrOf(s); return !!(g && !g.absent); };
+sim.mgrHome = g => st().stores.find(o => o.staff.includes(g)) || null;
+/* Lojas de que o gerente cuida: a dele primeiro, depois as cobertas. */
+sim.mgrStores = (home, g) => [home].concat((g.cover || []).map(id => st().stores.find(o => o.id === id))
+  .filter(o => o && o !== home && o.district === home.district && !ownMgr(o)));
+/* Lojas do mesmo bairro que ainda não têm gerente (nem próprio, nem de outra loja). */
+sim.coverable = (home, g) => st().stores.filter(o => o !== home && o.district === home.district && !ownMgr(o) && !(g.cover || []).includes(o.id) && !sim.mgrOf(o));
+const touch = o => { o._ver = (o._ver || 0) + 1; };
+sim.setCover = (home, gid, sid, on) => {
+  const g = home.staff.find(e => e.id === gid && e.role === 'gerente');
+  const o = st().stores.find(x => x.id === sid);
+  if (!g || !o) return 'Loja não encontrada.';
+  g.cover = sim.mgrStores(home, g).slice(1).map(x => x.id);
+  if (!on) { g.cover = g.cover.filter(id => id !== sid); touch(o); return null; }
+  if (g.cover.includes(sid)) return null;
+  if (o.district !== home.district) return 'O gerente só cuida de lojas do mesmo bairro.';
+  if (ownMgr(o)) return `${o.name} já tem gerente próprio.`;
+  if (sim.mgrOf(o)) return `${o.name} já está com outro gerente.`;
+  if (g.cover.length >= sim.MGR_MAX - 1) return `Um gerente cuida de no máximo ${sim.MGR_MAX} lojas.`;
+  g.cover.push(sid); touch(o);
+  return null;
+};
+/* Limpa coberturas que não valem mais e deixa cada gerente assumir as lojas do bairro que estão sem
+   gerente, até o limite. Devolve [gerente, loja da casa, loja assumida] para avisar o jogador. */
+sim.autoCover = () => {
+  const got = [];
+  for (const home of st().stores) {
+    const g = ownMgr(home);
+    if (!g) continue;
+    g.cover = sim.mgrStores(home, g).slice(1).map(x => x.id);
+  }
+  for (const home of st().stores) {
+    const g = ownMgr(home);
+    if (!g) continue;
+    for (const o of sim.coverable(home, g)) {
+      if (g.cover.length >= sim.MGR_MAX - 1) break;
+      g.cover.push(o.id); touch(o); got.push([g, home, o]);
+    }
+  }
+  return got;
+};
+const coverNews = got => {
+  for (const [g, home, o] of got) emit(`${g.name}, gerente de ${home.name}, também vai cuidar de ${o.name} (mesmo bairro, sem salário a mais).`, 'good');
+};
 sim.speed = (e, mgr) => (.6 + .2 * e.skill) * (e.trait === 'rapido' ? 1.2 : e.trait === 'distraido' ? .85 : 1) * (mgr ? 1.1 : 1);
 sim.assign = (s, open) => {
   const S = st();
   const regs = sim.registers(s);
   const working = open || (s._ag && s._ag.length > 0);
-  const mgr = s.staff.some(e => e.role === 'gerente' && !e.absent);
+  const mgr = sim.mgrOn(s);
   const pool = [];
   if (S.player.reg === s.id && !S.player.busy) pool.push({ player: true, speed: 1.2, trait: null });
   if (working) for (const e of s.staff) if (e.role === 'caixa' && !e.absent) pool.push({ emp: e.id, speed: sim.speed(e, mgr), trait: e.trait });
@@ -589,7 +647,7 @@ sim.workers = (s, dt, working) => {
 };
 sim.staffWork = (s, dt, open) => {
   if (!open) return;
-  const mgr = s.staff.some(e => e.role === 'gerente' && !e.absent);
+  const mgr = sim.mgrOn(s);
   for (const e of s.staff) {
     if (e.absent) continue;
     const sp = sim.speed(e, mgr);
@@ -675,8 +733,17 @@ sim.onHour = h => {
     if (!s.active || ph < s.open || ph >= s.close) continue;
     s.today.cleanSum += s.clean; s.today.cleanN++;
     let w = 0;
-    for (const e of s.staff) if (!e.absent) w += e.wage;
+    for (const e of s.staff) if (!e.absent && e.role !== 'gerente') w += e.wage;
     if (w) { S.cash -= w; S.day.wages += w; s.today.wages += w; }
+  }
+  /* Gerente: um salário só, nas horas em que pelo menos uma das lojas dele está aberta,
+     dividido entre as lojas abertas naquela hora. */
+  for (const home of S.stores) for (const g of home.staff) {
+    if (g.role !== 'gerente' || g.absent) continue;
+    const open = sim.mgrStores(home, g).filter(o => o.active && ph >= o.open && ph < o.close);
+    if (!open.length) continue;
+    S.cash -= g.wage; S.day.wages += g.wage;
+    for (const o of open) o.today.wages += g.wage / open.length;
   }
   if (h === 6) sim.deliver();
   if (h === 21) sim.autoOrder();
@@ -857,7 +924,7 @@ sim.skipAdvice = (s, id) => {
 sim.autoOrder = () => {
   const S = st(), day = U.day(S.t);
   for (const s of S.stores) {
-    if (!s.staff.some(e => e.role === 'gerente' && !e.absent)) continue;
+    if (!sim.mgrOn(s)) continue;
     let free = Math.max(0, DZ.SIZES[s.size].cap - sim.storageUsed(s)), budget = S.cash;
     const L = [];
     for (const p of sim.offered(s)) {
@@ -940,8 +1007,10 @@ sim.onDay = () => {
     const absent = [];
     for (const e of s.staff) { e.absent = e.trait !== 'pontual' && Math.random() < .04; if (e.absent) absent.push(e.name); }
     if (absent.length) {
-      const mgrOut = s.staff.some(e => e.role === 'gerente' && e.absent) && !s.staff.some(e => e.role === 'gerente' && !e.absent);
-      emit(`${absent.length > 1 ? absent.slice(0, -1).join(', ') + ' e ' + absent[absent.length - 1] + ' faltaram' : absent[0] + ' faltou'} hoje em ${s.name}.${mgrOut ? ' Sem o gerente, ninguém faz o pedido de estoque esta noite.' : ''}`, 'bad');
+      const g = s.staff.find(e => e.role === 'gerente' && e.absent);
+      const gs = g ? sim.mgrStores(s, g) : [];
+      const where = gs.length > 1 ? ` em ${gs.slice(0, -1).map(o => o.name).join(', ')} e ${gs[gs.length - 1].name}` : '';
+      emit(`${absent.length > 1 ? absent.slice(0, -1).join(', ') + ' e ' + absent[absent.length - 1] + ' faltaram' : absent[0] + ' faltou'} hoje em ${s.name}.${g ? ` Sem o gerente, ninguém faz o pedido de estoque esta noite${where}.` : ''}`, 'bad');
     }
   }
   if (S.cash < 0) { const i = -S.cash * .01; S.cash -= i; S.day.other += i; emit('Saldo negativo: o banco cobrou juros de cheque especial.', 'bad'); }
@@ -1070,6 +1139,7 @@ sim.rent = (did, lid, biz, name) => {
   for (const p in DZ.BIZ[biz].prods) s.prices[p] = Math.max(.5, Math.round(sim.fair(s, p) * 2) / 2);
   S.stores.push(s);
   S.districts[did].listings = S.districts[did].listings.filter(l => l !== L);
+  coverNews(sim.autoCover());
   return s;
 };
 sim.buyProperty = s => {
@@ -1090,6 +1160,7 @@ sim.closeStore = s => {
   S.cash += back;
   if (S.player.reg === s.id) S.player.reg = null;
   S.stores = S.stores.filter(o => o !== s);
+  coverNews(sim.autoCover());
   if (S.sel === s.id) { S.view = 'city'; S.sel = null; S.tab = 'imoveis'; }
   return back;
 };
@@ -1140,7 +1211,7 @@ sim.unitCost = (s, p) => {
   const S = st();
   let c = DZ.PRODUCTS[p].c;
   if (S.event && S.event.id === 'promo' && S.event.prod === p) c *= .7;
-  const g = s.staff.find(e => e.role === 'gerente');
+  const g = sim.mgrOf(s);
   if (g) c *= 1 - (g.skill - 1) * .015;
   return c;
 };
@@ -1171,8 +1242,9 @@ sim.hire = (cid, s) => {
   if (c.role === 'gerente' && s.staff.some(e => e.role === 'gerente')) return 'Essa loja já tem gerente.';
   if (s.staff.length >= sim.maxStaff(s)) return 'Equipe completa para o tamanho desta loja.';
   S.candidates = S.candidates.filter(x => x !== c);
-  s.staff.push(Object.assign({}, c, { since: U.day(S.t), absent: false }));
+  s.staff.push(Object.assign({}, c, { since: U.day(S.t), absent: false }, c.role === 'gerente' ? { cover: [] } : {}));
   S.stats.hires++;
+  if (c.role === 'gerente') { touch(s); coverNews(sim.autoCover()); }
   return null;
 };
 sim.fire = (s, id) => {
@@ -1182,6 +1254,7 @@ sim.fire = (s, id) => {
   S.cash -= fee; S.day.other += fee;
   s.staff = s.staff.filter(x => x !== e);
   if (s._wk) delete s._wk[id];
+  if (e.role === 'gerente') { for (const o of sim.mgrStores(s, e)) touch(o); coverNews(sim.autoCover()); }
   return null;
 };
 sim.campaign = (s, k, days) => {
