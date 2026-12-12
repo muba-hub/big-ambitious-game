@@ -278,6 +278,19 @@ button { font: inherit; color: inherit; }
 .bizcard .track i { background: var(--c); }
 .bizcard.on { box-shadow: inset 0 0 0 3px var(--c); background: color-mix(in srgb, var(--c) 24%, var(--card)); }
 .bizcard:disabled { opacity: .5; cursor: not-allowed; }
+.advlist { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 10px; }
+.adv { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 10px; border-radius: 12px; background: light-dark(#f6f3ef, #2c2930); }
+.adv img, .advico { width: 64px; height: 46px; object-fit: contain; border-radius: 8px; background: var(--card); }
+.advico { display: grid; place-items: center; }
+.advico svg { width: 26px; height: 26px; fill: var(--mute); }
+.adv b { display: block; font-size: 15px; }
+.adv small { display: block; font-size: 13px; color: var(--mute); margin-top: 2px; }
+.adv small.pos { color: var(--pos); font-weight: 700; }
+.adv small.neg { color: var(--neg); font-weight: 700; }
+.adv .btns { margin-top: 8px; }
+@media (max-width: 560px) { .adv { grid-template-columns: 48px minmax(0, 1fr); gap: 10px; } .adv img, .advico { width: 48px; height: 36px; } .adv .btns .btn { flex: 1 1 auto; } }
+.mgrline { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: light-dark(#f6f3ef, #2c2930); }
+.li.want { background: color-mix(in srgb, var(--yel) 22%, transparent); border-radius: 10px; padding-left: 8px; padding-right: 8px; }
 
 /* avisos */
 .toasts { position: fixed; left: 12px; bottom: 12px; z-index: 15; display: flex; flex-direction: column; gap: 6px; width: min(340px, calc(100% - 24px)); pointer-events: none; }

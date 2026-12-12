@@ -34,8 +34,13 @@ a cada 30 s e ao fechar a aba).
   mesas e saem satisfeitos ou não. A satisfação vira reputação, que traz mais clientes.
 - **Estoque e logística**: depósito com capacidade, pedidos normais (chegam às 6h) ou
   expressos (+30%), reposição dos expositores.
-- **Equipe**: atendentes, repositores, limpeza e gerente (pedidos automáticos), com
-  habilidade, traços de personalidade, faltas e salário por hora.
+- **Equipe**: atendentes, repositores, limpeza e gerente, com habilidade, traços de
+  personalidade, faltas e salário por hora.
+- **Gerente**: calcula sozinho quanto manter de cada produto pelas vendas dos últimos dias
+  (e pelos clientes que ficaram sem), faz os pedidos às 21h e sugere investimentos na aba
+  Loja: expositores para produtos com muita procura, caixas, mesas, lixeira, decoração,
+  ar-condicionado, contratações e consertos. Cada sugestão pode ser comprada e instalada
+  com um toque, posicionada à mão ou adiada.
 - **Vida do jogador**: energia, bicos para juntar dinheiro, dormir, moradias melhores.
 - **Finanças**: DRE do dia, gráfico de lucro, empréstimos, juros, aluguel e impostos semanais,
   compra de imóveis.

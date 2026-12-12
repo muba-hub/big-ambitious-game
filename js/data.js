@@ -157,7 +157,7 @@ DZ.ROLES = {
   caixa:     { n: 'Atendente de caixa', wage: 15, d: 'Opera um caixa. Quanto mais habilidade, mais rápido atende.' },
   repositor: { n: 'Repositor', wage: 14.5, d: 'Leva o estoque do depósito para os expositores.' },
   limpeza:   { n: 'Auxiliar de limpeza', wage: 14, d: 'Mantém a loja limpa durante o expediente e à noite.' },
-  gerente:   { n: 'Gerente', wage: 28, d: 'Faz pedidos automáticos ao fornecedor às 21h e deixa a equipe 10% mais rápida.' },
+  gerente:   { n: 'Gerente', wage: 28, d: 'Calcula o estoque pelas vendas e faz os pedidos às 21h, sugere investimentos para a loja e deixa a equipe 10% mais rápida.' },
 };
 
 DZ.TRAITS = {

@@ -890,8 +890,8 @@ R.drawItem = (c, s, it, x, y, T, ghost) => {
   }
 };
 R.thumbs = {};
-R.thumb = (eq, biz) => {
-  const key = eq + biz;
+R.thumb = (eq, biz, prod) => {
+  const key = eq + biz + (prod || '');
   if (R.thumbs[key]) return R.thumbs[key];
   const e = DZ.EQUIP[eq], T = 44;
   const cv = document.createElement('canvas');
@@ -899,7 +899,7 @@ R.thumb = (eq, biz) => {
   const c = cv.getContext('2d');
   const B = DZ.BIZ[biz];
   c.fillStyle = B.floor[0]; c.fillRect(0, 0, cv.width, cv.height);
-  const fake = { id: 7, eq, stock: e.cap || 0, prod: e.holds ? (e.holds.find(p => B.prods[p]) || e.holds[0]) : null };
+  const fake = { id: 7, eq, stock: e.cap || 0, prod: prod || (e.holds ? (e.holds.find(p => B.prods[p]) || e.holds[0]) : null) };
   R.drawItem(c, { biz }, fake, .2 * T, .2 * T, T);
   try { R.thumbs[key] = cv.toDataURL('image/png'); } catch (err) { R.thumbs[key] = ''; }
   return R.thumbs[key];

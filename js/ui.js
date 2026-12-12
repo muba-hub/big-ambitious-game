@@ -393,6 +393,32 @@ P.metas = () => {
   ${log ? `<section class="card"><h3>Últimas notícias</h3><ul class="list log">${log}</ul><div class="btns"><button class="btn small" data-a="openLog">Ver todos os avisos</button></div></section>` : ''}`;
 };
 
+const PERSON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8z"/></svg>';
+UI.adviceCard = s => {
+  const st = S(), mgr = s.staff.find(e => e.role === 'gerente');
+  if (!mgr) return `<section class="card advice"><h3>Sugestões do gerente</h3><p class="small mute">Contrate um gerente na aba Equipe. Ele calcula o estoque e faz os pedidos sozinho, e sugere investimentos: expositores para o que está vendendo bem, caixas, mesas e decoração.</p></section>`;
+  const adv = sim.advice(s);
+  const days = (s.hist || []).filter(h => h.sold).length;
+  const items = adv.map(a => {
+    const eq = a.eq || (a.item && (s.items.find(i => i.id === a.item) || {}).eq);
+    const img = eq ? DZ.R.thumb(eq, s.biz, a.prod) : '';
+    const short = a.cost && st.cash < a.cost;
+    const off = short ? 'disabled' : '';
+    const btns = a.act === 'buy'
+      ? `<button class="btn small primary" data-a="advBuy" data-k="${a.id}" ${off}>Comprar e instalar · ${M(a.cost)}</button><button class="btn small" data-a="advPlace" data-k="${a.id}" ${off}>Escolher o lugar</button>`
+      : a.act === 'repair' ? `<button class="btn small primary" data-a="advBuy" data-k="${a.id}" ${off}>Consertar · ${M(a.cost)}</button>`
+      : `<button class="btn small primary" data-a="advHire" data-r="${a.role}">Ver candidatos</button>`;
+    return `<li class="adv">${img ? `<img src="${img}" alt="">` : `<span class="advico">${PERSON}</span>`}<div><b>${esc(a.t)}</b><small>${esc(a.why)}</small>${a.gain ? `<small class="pos">Pode render uns ${M(a.gain)} a mais por dia.</small>` : ''}${short ? `<small class="neg">Faltam ${M(a.cost - st.cash)}.</small>` : ''}<div class="btns">${btns}<button class="btn small ghost" data-a="advSkip" data-k="${a.id}">Agora não</button></div></div></li>`;
+  }).join('');
+  return `<section class="card advice"><div class="row"><h3>Sugestões do gerente</h3><small class="mute">${esc(mgr.name)}</small></div>
+    ${items ? `<ul class="advlist">${items}</ul>` : `<p class="small mute">${days ? 'Nada a sugerir agora: a loja está bem equipada para o movimento que tem.' : 'O gerente precisa de um dia completo de vendas para analisar a loja.'}</p>`}</section>`;
+};
+UI.mgrLine = (s, p) => {
+  const avg = sim.avgSold(s, p), dry = sim.avgDry(s, p), t = sim.target(s, p);
+  const why = avg == null ? 'Ainda sem vendas para analisar: enche o expositor e guarda uma reserva.'
+    : `Vende uns ${U.num(Math.round(avg))} por dia${dry >= 1 ? ` e faltou para uns ${U.num(Math.round(dry))} clientes` : ''}. Ele deixa o expositor cheio e uma reserva para o dia seguinte.`;
+  return `<p class="small mgrline">O gerente mantém uns <b>${t} un.</b> entre expositor, depósito e pedidos. <span class="mute">${why}</span></p>`;
+};
 P.loja = s => {
   const st = S(), B = DZ.BIZ[s.biz], d = DZ.dist(s.district), t = s.today;
   const open = sim.isOpen(s, st.t);
@@ -425,6 +451,7 @@ P.loja = s => {
     <div class="stat"><span>Clientes</span><b>${t.cust}</b><small>${t.lost} saíram sem comprar</small></div>
     <div class="stat"><span>Satisfação</span><b>${sat == null ? '–' : Math.round(sat)}</b><small>reputação ${Math.round(s.rep)}</small></div>
   </div>
+  ${UI.adviceCard(s)}
   <section class="card">
     <div class="row"><h3>Limpeza</h3><b>${Math.round(s.clean)}%</b></div>${meter(s.clean, 100, s.clean < 50 ? 'bad' : 'ok')}
     <div class="row"><h3>Expositores</h3><b>${dispNow} / ${dispCap}</b></div>${meter(dispNow, Math.max(1, dispCap), 'gold')}
@@ -505,12 +532,12 @@ P.estoque = s => {
         <label class="field">Quantidade<input id="q-${p}" type="number" inputmode="numeric" min="1" step="10" value="${q}" data-c="qty" data-p="${p}"></label>
         <div class="btns"><button class="btn small" data-a="order" data-p="${p}">Pedir · ${M(unit * q)}<small>chega 6h</small></button><button class="btn small hot" data-a="order" data-p="${p}" data-x="1">Expresso · ${M(unit * q * 1.3)}<small>agora</small></button></div>
       </div>
-      ${mgr ? `<label class="field inline">Estoque alvo do gerente<input id="tg-${p}" type="number" min="0" step="10" value="${sim.target(s, p)}" data-c="target" data-p="${p}"></label>` : ''}` : ''}
+      ${mgr ? UI.mgrLine(s, p) : ''}` : ''}
     </article>`;
   }).join('');
   return `
   <section class="card"><div class="row"><h3>Depósito</h3><b>${used} / ${cap} un.</b></div>${meter(used, cap, used > cap * .9 ? 'bad' : 'gold')}
-    <p class="small">${rep ? 'Seu repositor leva o estoque do depósito para os expositores.' : 'Sem repositor: você precisa repor os expositores.'} ${mgr ? 'O gerente faz pedidos automáticos às 21h.' : 'Um gerente faz pedidos automáticos.'}</p>
+    <p class="small">${rep ? 'Seu repositor leva o estoque do depósito para os expositores.' : 'Sem repositor: você precisa repor os expositores.'} ${mgr ? 'O gerente calcula quanto manter de cada produto pelas vendas dos últimos dias e faz os pedidos sozinho às 21h.' : 'Um gerente calcula o estoque pelas vendas e faz os pedidos sozinho.'}</p>
     ${rep ? '' : '<div class="btns"><button class="btn small primary" data-a="restock">Repor expositores (−4 energia)</button></div>'}
   </section>
   <p class="small mute pad">Clientes acima do preço justo compram menos; abaixo dele saem mais felizes.</p>
@@ -525,7 +552,9 @@ P.equipe = s => {
     <div class="end"><span>${M(e.wage)}/h</span><button class="btn small ghost" data-a="fire" data-id="${e.id}">Demitir</button></div></li>`).join('');
   const regs = sim.registers(s).length;
   const cashiers = s.staff.filter(e => e.role === 'caixa').length;
-  const cands = st.candidates.map(c => `<li class="li emp"><div><b>${esc(c.name)}</b><small>${esc(DZ.ROLES[c.role].n)} · ${'★'.repeat(c.skill)}${'☆'.repeat(5 - c.skill)}${c.trait ? ' · ' + esc(DZ.TRAITS[c.trait].n) + ': ' + esc(DZ.TRAITS[c.trait].d) : ''}</small></div>
+  const want = UI.hireRole;
+  const list = want ? st.candidates.filter(c => c.role === want).concat(st.candidates.filter(c => c.role !== want)) : st.candidates;
+  const cands = list.map(c => `<li class="li emp${c.role === want ? ' want' : ''}"><div><b>${esc(c.name)}</b><small>${esc(DZ.ROLES[c.role].n)} · ${'★'.repeat(c.skill)}${'☆'.repeat(5 - c.skill)}${c.trait ? ' · ' + esc(DZ.TRAITS[c.trait].n) + ': ' + esc(DZ.TRAITS[c.trait].d) : ''}</small></div>
     <div class="end"><span>${M(c.wage)}/h</span><button class="btn small primary" data-a="hire" data-id="${c.id}">Contratar</button></div></li>`).join('');
   return `
   <section class="card"><div class="row"><h3>Sua equipe</h3><b>${s.staff.length} / ${sim.maxStaff(s)}</b></div>
@@ -575,6 +604,10 @@ UI.clickStore = (s, cx, cy) => {
       const it = s.items.find(i => i.id === UI.place.move);
       if (!it || fail(sim.move(s, it, x, y))) return;
       UI.place = null; UI.selItem = it.id;
+    } else if (UI.place.adv) {
+      if (fail(sim.takeAdvice(s, UI.place.adv, [x, y]))) return;
+      UI.toast(`${e.n} instalado(a).`, 'good');
+      UI.place = null;
     } else {
       if (fail(sim.place(s, UI.place.eq, x, y))) return;
       if (S().cash < e.p) UI.place = null;
@@ -677,6 +710,21 @@ const A = {
   openLog: () => { UI._readBefore = S().logRead || 0; UI.logFilter = 'all'; UI.logModal(); },
   logFilter: d => { UI.logFilter = d.f; UI.logModal(); },
   toastClose: (d, b) => { const t = b.closest('.toast'); if (t) t.remove(); },
+  advBuy: d => {
+    const s = cur(), a = s && sim.advice(s).find(x => x.id === d.k);
+    if (!a || fail(sim.takeAdvice(s, a.id))) return;
+    UI.toast(a.act === 'repair' ? 'Consertado!' : `${DZ.EQUIP[a.eq].n} comprado(a) e instalado(a).${a.eq === 'caixa' ? ' Contrate um atendente para ele.' : ''}`, 'good');
+    UI.render(true);
+  },
+  advPlace: d => {
+    const s = cur(), a = s && sim.advice(s).find(x => x.id === d.k);
+    if (!a) return;
+    UI.place = { eq: a.eq, adv: a.id }; UI.selItem = null;
+    UI.toast('Toque na planta da loja para escolher o lugar.', 'info');
+    UI.render(true);
+  },
+  advSkip: d => { const s = cur(); if (s) { sim.skipAdvice(s, d.k); UI.render(true); } },
+  advHire: d => { UI.hireRole = d.r; S().tab = 'equipe'; UI.render(true); },
   save: () => { UI.close(); UI.toast(DZ.save() ? 'Jogo salvo.' : 'Este navegador não permite salvar.', 'info'); },
   askNew: () => UI.modal(`<h2>Começar do zero?</h2><p>Todo o progresso atual será apagado.</p><div class="btns"><button class="btn" data-a="closeModal">Cancelar</button><button class="btn danger" data-a="confirmNew">Apagar e recomeçar</button></div>`),
   confirmNew: () => { DZ.wipe(); DZ.newGame(); UI.place = null; UI.selItem = null; UI.close(); UI.ticker(); UI.welcome(); },
@@ -729,7 +777,6 @@ UI.bind = () => {
     const s = cur(), k = el.dataset.c;
     if (k === 'price' && s) sim.setPrice(s, el.dataset.p, el.value);
     else if (k === 'qty' && s) UI.qty[s.id + el.dataset.p] = Math.max(1, Math.floor(+el.value || 1));
-    else if (k === 'target' && s) s.target[el.dataset.p] = Math.max(0, Math.floor(+el.value || 0));
     else if (k === 'open' && s) { s.open = +el.value; if (s.close - s.open < 4) s.close = Math.min(24, s.open + 4); }
     else if (k === 'close' && s) { s.close = +el.value; if (s.close - s.open < 4) s.open = Math.max(5, s.close - 4); }
     else if (k === 'pauseAlerts') S().opts.pauseAlerts = el.checked;
