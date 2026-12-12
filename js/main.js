@@ -25,8 +25,9 @@ const start = data => {
   DZ.UI.bind();
   DZ.UI.ticker();
   DZ.UI.render(true);
-  // gerentes de saves antigos passam a cuidar das lojas sem gerente do mesmo bairro
-  if (!DZ.S.mgrCover) { DZ.S.mgrCover = true; for (const [g, home, o] of DZ.sim.autoCover()) DZ.emit(`Novidade: o gerente cuida de até 3 lojas do mesmo bairro. ${g.name}, de ${home.name}, também vai cuidar de ${o.name}.`, 'good'); }
+  // aplica as regras do gerente (saves antigos e mudanças de regra): avisa o que mudou
+  DZ.S.mgrCover = true;
+  DZ.sim.recover();
   if (!DZ.S.seen.welcome) DZ.UI.welcome();
   else if (DZ.S._movedNY) DZ.UI.movedNY();
   requestAnimationFrame(frame);

@@ -501,8 +501,13 @@ sim.fx = (s, x, y, txt, col) => {
 };
 
 /* ---------------- equipe ---------------- */
-/* ---------------- gerente: cuida de até 3 lojas do mesmo bairro ---------------- */
-sim.MGR_MAX = 3;
+/* ---------------- gerente: cuida de várias lojas do mesmo bairro ----------------
+   Cada gerente tem 6 pontos de capacidade. Loja pequena vale 2, média 3, grande e enorme 6:
+   cabem 3 pequenas, 2 médias ou 1 média e 1 pequena; loja grande ou enorme tem gerente só dela. */
+sim.MGR_CAP = 6;
+sim.sizeF = s => ({ P: 'pequena', M: 'média', G: 'grande', X: 'enorme' })[s.size];
+sim.mgrPts = s => ({ P: 2, M: 3, G: 6, X: 6 })[s.size] || 6;
+sim.MGR_RULE = 'até 3 lojas pequenas, 2 médias ou 1 média e 1 pequena do mesmo bairro; loja grande ou enorme tem gerente só dela';
 const ownMgr = s => s.staff.find(e => e.role === 'gerente');
 /* O gerente de uma loja: o contratado nela, ou o de outra loja do mesmo bairro que cuida dela. */
 sim.mgrOf = s => {
@@ -511,17 +516,40 @@ sim.mgrOf = s => {
   for (const o of st().stores) {
     if (o === s || o.district !== s.district) continue;
     const g = ownMgr(o);
-    if (g && (g.cover || []).includes(s.id)) return g;
+    if (g && sim.mgrStores(o, g).includes(s)) return g;
   }
   return null;
 };
 sim.mgrOn = s => { const g = sim.mgrOf(s); return !!(g && !g.absent); };
 sim.mgrHome = g => st().stores.find(o => o.staff.includes(g)) || null;
-/* Lojas de que o gerente cuida: a dele primeiro, depois as cobertas. */
-sim.mgrStores = (home, g) => [home].concat((g.cover || []).map(id => st().stores.find(o => o.id === id))
-  .filter(o => o && o !== home && o.district === home.district && !ownMgr(o)));
-/* Lojas do mesmo bairro que ainda não têm gerente (nem próprio, nem de outra loja). */
-sim.coverable = (home, g) => st().stores.filter(o => o !== home && o.district === home.district && !ownMgr(o) && !(g.cover || []).includes(o.id) && !sim.mgrOf(o));
+/* Lojas de que o gerente cuida: a dele primeiro, depois as cobertas que ainda valem e cabem na capacidade. */
+sim.mgrStores = (home, g) => {
+  const out = [home];
+  let load = sim.mgrPts(home);
+  for (const id of g.cover || []) {
+    const o = st().stores.find(x => x.id === id);
+    if (!o || o === home || o.district !== home.district || ownMgr(o) || out.includes(o)) continue;
+    if (load + sim.mgrPts(o) > sim.MGR_CAP) continue;
+    out.push(o); load += sim.mgrPts(o);
+  }
+  return out;
+};
+sim.mgrLoad = (home, g) => sim.mgrStores(home, g).reduce((n, o) => n + sim.mgrPts(o), 0);
+/* Por que o gerente não pode cuidar de uma loja (null se pode). */
+sim.coverWhy = (home, g, o) => {
+  if (o === home) return 'É a loja dele.';
+  if (o.district !== home.district) return 'O gerente só cuida de lojas do mesmo bairro.';
+  if (ownMgr(o)) return `${o.name} já tem gerente próprio.`;
+  if (sim.mgrPts(o) >= sim.MGR_CAP) return `${o.name} é uma loja ${sim.sizeF(o)} e precisa de um gerente só para ela.`;
+  if (sim.mgrPts(home) >= sim.MGR_CAP) return `O gerente de uma loja ${sim.sizeF(home)} cuida só dela.`;
+  const other = sim.mgrOf(o);
+  if (other && other !== g) return `${o.name} já está com outro gerente.`;
+  if (sim.mgrStores(home, g).includes(o)) return null;
+  if (sim.mgrLoad(home, g) + sim.mgrPts(o) > sim.MGR_CAP) return `Não cabe: um gerente cuida de ${sim.MGR_RULE}.`;
+  return null;
+};
+/* Lojas do mesmo bairro, sem gerente, que ainda cabem para esse gerente. */
+sim.coverable = (home, g) => st().stores.filter(o => o !== home && !sim.mgrStores(home, g).includes(o) && !sim.coverWhy(home, g, o));
 const touch = o => { o._ver = (o._ver || 0) + 1; };
 sim.setCover = (home, gid, sid, on) => {
   const g = home.staff.find(e => e.id === gid && e.role === 'gerente');
@@ -530,35 +558,46 @@ sim.setCover = (home, gid, sid, on) => {
   g.cover = sim.mgrStores(home, g).slice(1).map(x => x.id);
   if (!on) { g.cover = g.cover.filter(id => id !== sid); touch(o); return null; }
   if (g.cover.includes(sid)) return null;
-  if (o.district !== home.district) return 'O gerente só cuida de lojas do mesmo bairro.';
-  if (ownMgr(o)) return `${o.name} já tem gerente próprio.`;
-  if (sim.mgrOf(o)) return `${o.name} já está com outro gerente.`;
-  if (g.cover.length >= sim.MGR_MAX - 1) return `Um gerente cuida de no máximo ${sim.MGR_MAX} lojas.`;
+  const why = sim.coverWhy(home, g, o);
+  if (why) return why;
   g.cover.push(sid); touch(o);
   return null;
 };
-/* Limpa coberturas que não valem mais e deixa cada gerente assumir as lojas do bairro que estão sem
-   gerente, até o limite. Devolve [gerente, loja da casa, loja assumida] para avisar o jogador. */
+/* Tira coberturas que não valem mais (loja fechada, ganhou gerente próprio, passou do limite) e deixa
+   cada gerente assumir as lojas do bairro que estão sem gerente, enquanto couber.
+   Devolve as mudanças para avisar o jogador. */
 sim.autoCover = () => {
-  const got = [];
+  const got = [], lost = [];
   for (const home of st().stores) {
     const g = ownMgr(home);
     if (!g) continue;
-    g.cover = sim.mgrStores(home, g).slice(1).map(x => x.id);
+    const keep = sim.mgrStores(home, g).slice(1).map(x => x.id);
+    for (const id of g.cover || []) {
+      const o = st().stores.find(x => x.id === id);
+      if (o && !keep.includes(id) && !ownMgr(o) && o.district === home.district) { lost.push([g, home, o]); touch(o); }
+    }
+    g.cover = keep;
   }
   for (const home of st().stores) {
     const g = ownMgr(home);
     if (!g) continue;
     for (const o of sim.coverable(home, g)) {
-      if (g.cover.length >= sim.MGR_MAX - 1) break;
+      if (sim.coverWhy(home, g, o)) continue;
       g.cover.push(o.id); touch(o); got.push([g, home, o]);
     }
   }
-  return got;
+  return { got, lost: lost.filter(([, , o]) => !got.some(([, , x]) => x === o)), moved: lost.filter(([, , o]) => got.some(([, , x]) => x === o)) };
 };
-const coverNews = got => {
+const coverNews = ({ got, lost }) => {
+  for (const [g, home, o] of lost) {
+    const why = sim.mgrPts(o) >= sim.MGR_CAP ? `${o.name} é uma loja ${sim.sizeF(o)} e precisa de gerente próprio`
+      : sim.mgrPts(home) >= sim.MGR_CAP ? `o gerente de uma loja ${sim.sizeF(home)} cuida só dela`
+      : `passaria do limite (${sim.MGR_RULE})`;
+    emit(`${g.name}, gerente de ${home.name}, deixou de cuidar de ${o.name}: ${why}. ${o.name} está sem gerente.`, 'bad');
+  }
   for (const [g, home, o] of got) emit(`${g.name}, gerente de ${home.name}, também vai cuidar de ${o.name} (mesmo bairro, sem salário a mais).`, 'good');
 };
+sim.recover = () => coverNews(sim.autoCover());
 sim.speed = (e, mgr) => (.6 + .2 * e.skill) * (e.trait === 'rapido' ? 1.2 : e.trait === 'distraido' ? .85 : 1) * (mgr ? 1.1 : 1);
 sim.assign = (s, open) => {
   const S = st();
@@ -1139,7 +1178,7 @@ sim.rent = (did, lid, biz, name) => {
   for (const p in DZ.BIZ[biz].prods) s.prices[p] = Math.max(.5, Math.round(sim.fair(s, p) * 2) / 2);
   S.stores.push(s);
   S.districts[did].listings = S.districts[did].listings.filter(l => l !== L);
-  coverNews(sim.autoCover());
+  sim.recover();
   return s;
 };
 sim.buyProperty = s => {
@@ -1160,7 +1199,7 @@ sim.closeStore = s => {
   S.cash += back;
   if (S.player.reg === s.id) S.player.reg = null;
   S.stores = S.stores.filter(o => o !== s);
-  coverNews(sim.autoCover());
+  sim.recover();
   if (S.sel === s.id) { S.view = 'city'; S.sel = null; S.tab = 'imoveis'; }
   return back;
 };
@@ -1244,7 +1283,7 @@ sim.hire = (cid, s) => {
   S.candidates = S.candidates.filter(x => x !== c);
   s.staff.push(Object.assign({}, c, { since: U.day(S.t), absent: false }, c.role === 'gerente' ? { cover: [] } : {}));
   S.stats.hires++;
-  if (c.role === 'gerente') { touch(s); coverNews(sim.autoCover()); }
+  if (c.role === 'gerente') { touch(s); sim.recover(); }
   return null;
 };
 sim.fire = (s, id) => {
@@ -1254,7 +1293,7 @@ sim.fire = (s, id) => {
   S.cash -= fee; S.day.other += fee;
   s.staff = s.staff.filter(x => x !== e);
   if (s._wk) delete s._wk[id];
-  if (e.role === 'gerente') { for (const o of sim.mgrStores(s, e)) touch(o); coverNews(sim.autoCover()); }
+  if (e.role === 'gerente') { for (const o of sim.mgrStores(s, e)) touch(o); sim.recover(); }
   return null;
 };
 sim.campaign = (s, k, days) => {

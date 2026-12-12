@@ -400,7 +400,8 @@ UI.adviceCard = s => {
     const free = UI.freeMgr(s);
     return `<section class="card advice"><h3>Sugestões do gerente</h3>${free
       ? `<p class="small">${esc(free.g.name)}, gerente de ${esc(free.home.name)}, pode cuidar desta loja também, sem salário a mais.</p><div class="btns"><button class="btn small primary" data-a="cover" data-h="${free.home.id}" data-g="${free.g.id}" data-s="${s.id}" data-on="1">Pedir para cuidar desta loja</button></div>`
-      : `<p class="small mute">Contrate um gerente na aba Equipe. Ele cuida de até ${sim.MGR_MAX} lojas do mesmo bairro com um salário só: calcula o estoque, faz os pedidos e sugere investimentos, como expositores para o que vende bem, caixas, mesas e decoração.</p>`}</section>`;
+      : sim.mgrPts(s) >= sim.MGR_CAP ? `<p class="small mute">Contrate um gerente na aba Equipe. Uma loja ${sim.sizeF(s)} precisa de um gerente só para ela: ele calcula o estoque, faz os pedidos e sugere investimentos, como expositores para o que vende bem, caixas, mesas e decoração.</p>`
+      : `<p class="small mute">Contrate um gerente na aba Equipe. Com um salário só, ele cuida de ${sim.MGR_RULE}: calcula o estoque, faz os pedidos e sugere investimentos, como expositores para o que vende bem, caixas, mesas e decoração.</p>`}</section>`;
   }
   const mhome = sim.mgrHome(mgr);
   const adv = sim.advice(s);
@@ -423,7 +424,7 @@ UI.adviceCard = s => {
 UI.freeMgr = s => {
   for (const home of S().stores) {
     const g = home.staff.find(e => e.role === 'gerente');
-    if (g && sim.mgrStores(home, g).length < sim.MGR_MAX && sim.coverable(home, g).includes(s)) return { home, g };
+    if (g && sim.coverable(home, g).includes(s)) return { home, g };
   }
   return null;
 };
@@ -431,14 +432,23 @@ UI.freeMgr = s => {
 UI.coverCard = s => {
   const own = s.staff.find(e => e.role === 'gerente');
   const dn = esc(DZ.dist(s.district).n);
+  const rule = `Um gerente cuida de ${sim.MGR_RULE}.`;
   if (own) {
     const mine = sim.mgrStores(s, own), others = mine.slice(1);
-    const can = mine.length < sim.MGR_MAX ? sim.coverable(s, own) : [];
-    const li = others.map(o => `<li class="li"><span>${esc(o.name)}</span><button class="btn small ghost" data-a="cover" data-h="${s.id}" data-g="${own.id}" data-s="${o.id}" data-on="0">Parar de cuidar</button></li>`)
-      .concat(can.map(o => `<li class="li"><span class="mute">${esc(o.name)}</span><button class="btn small" data-a="cover" data-h="${s.id}" data-g="${own.id}" data-s="${o.id}" data-on="1">Cuidar também</button></li>`)).join('');
-    return `<section class="card"><div class="row"><h3>Lojas do gerente</h3><b>${mine.length} / ${sim.MGR_MAX}</b></div>
-      <p class="small">${esc(own.name)} cuida desta loja${others.length ? ` e de ${others.map(o => esc(o.name)).join(' e ')}` : ''}, com um salário só. Ele faz os pedidos e as sugestões de todas e deixa as equipes 10% mais rápidas. Se ele faltar, nenhuma delas recebe pedido naquela noite.</p>
-      ${li ? `<ul class="list">${li}</ul>` : `<p class="small mute">Abra outras lojas em ${dn}: ele pode cuidar de até ${sim.MGR_MAX} lojas do mesmo bairro.</p>`}</section>`;
+    if (sim.mgrPts(s) >= sim.MGR_CAP) return `<section class="card"><h3>Lojas do gerente</h3><p class="small">${esc(own.name)} cuida só desta loja: uma loja ${sim.sizeF(s)} precisa de um gerente só para ela.</p></section>`;
+    const left = sim.MGR_CAP - sim.mgrLoad(s, own);
+    const room = left >= 3 ? 'ainda cabe 1 loja média ou pequena' : left >= 2 ? 'ainda cabe 1 loja pequena' : 'não cabe mais nenhuma loja';
+    const can = sim.coverable(s, own);
+    const blocked = S().stores.filter(o => o !== s && o.district === s.district && !mine.includes(o) && !can.includes(o) && !o.staff.some(e => e.role === 'gerente') && !sim.mgrOf(o));
+    const size = o => sim.sizeF(o);
+    const why = o => sim.mgrPts(o) >= sim.MGR_CAP ? 'precisa de gerente só para ela' : 'não cabe na capacidade dele';
+    const li = others.map(o => `<li class="li"><div><b>${esc(o.name)}</b><small>loja ${size(o)}</small></div><button class="btn small ghost" data-a="cover" data-h="${s.id}" data-g="${own.id}" data-s="${o.id}" data-on="0">Parar de cuidar</button></li>`)
+      .concat(can.map(o => `<li class="li"><div><b>${esc(o.name)}</b><small>loja ${size(o)} · sem gerente</small></div><button class="btn small" data-a="cover" data-h="${s.id}" data-g="${own.id}" data-s="${o.id}" data-on="1">Cuidar também</button></li>`))
+      .concat(blocked.map(o => `<li class="li"><div><b class="mute">${esc(o.name)}</b><small>loja ${size(o)} · ${why(o)}</small></div></li>`)).join('');
+    return `<section class="card"><div class="row"><h3>Lojas do gerente</h3><b>${mine.length} ${mine.length === 1 ? 'loja' : 'lojas'}</b></div>
+      <p class="small">${esc(own.name)} cuida desta loja${others.length ? ` e de ${others.map(o => esc(o.name)).join(' e ')}` : ''}, com um salário só, e ${room}. Ele faz os pedidos e as sugestões de todas e deixa as equipes 10% mais rápidas. Se ele faltar, nenhuma delas recebe pedido naquela noite.</p>
+      <p class="small mute">${rule}</p>
+      ${li ? `<ul class="list">${li}</ul>` : `<p class="small mute">Abra outras lojas em ${dn} para ele cuidar também.</p>`}</section>`;
   }
   const g = sim.mgrOf(s);
   if (g) {
@@ -447,8 +457,9 @@ UI.coverCard = s => {
       <div class="btns"><button class="btn small ghost" data-a="cover" data-h="${home.id}" data-g="${g.id}" data-s="${s.id}" data-on="0">Tirar desta loja</button></div></section>`;
   }
   const free = UI.freeMgr(s);
-  return free ? `<section class="card"><h3>Gerente</h3><p class="small">${esc(free.g.name)}, gerente de ${esc(free.home.name)}, pode cuidar desta loja também, sem salário a mais.</p>
-    <div class="btns"><button class="btn small primary" data-a="cover" data-h="${free.home.id}" data-g="${free.g.id}" data-s="${s.id}" data-on="1">Pedir para cuidar desta loja</button></div></section>` : '';
+  if (free) return `<section class="card"><h3>Gerente</h3><p class="small">${esc(free.g.name)}, gerente de ${esc(free.home.name)}, pode cuidar desta loja também, sem salário a mais.</p>
+    <div class="btns"><button class="btn small primary" data-a="cover" data-h="${free.home.id}" data-g="${free.g.id}" data-s="${s.id}" data-on="1">Pedir para cuidar desta loja</button></div></section>`;
+  return sim.mgrPts(s) >= sim.MGR_CAP ? `<section class="card"><h3>Gerente</h3><p class="small mute">Uma loja ${sim.sizeF(s)} precisa de um gerente só para ela. Contrate um entre os candidatos abaixo.</p></section>` : '';
 };
 UI.shortLine = s => {
   const sh = s.short;
@@ -811,7 +822,7 @@ UI.help = () => UI.modal(`<h2>Como jogar</h2>
     <li><b>Tempo:</b> use os botões de velocidade no topo. Barra de espaço pausa.</li>
     <li><b>Clientes</b> entram, procuram produtos nos expositores, pagam no caixa e julgam preço, fila, limpeza e decoração. Isso vira reputação, e reputação traz mais clientes.</li>
     <li><b>Estoque:</b> pedidos normais chegam às 6h; o expresso chega na hora por 30% a mais. Do depósito, alguém precisa levar para os expositores.</li>
-    <li><b>Equipe:</b> atendentes no caixa, repositor, limpeza e um gerente que faz os pedidos sozinho e cuida de até 3 lojas do mesmo bairro.</li>
+    <li><b>Equipe:</b> atendentes no caixa, repositor, limpeza e um gerente que faz os pedidos sozinho e cuida de até 3 lojas pequenas ou 2 médias do mesmo bairro (loja grande ou enorme tem gerente só dela).</li>
     <li><b>Contas:</b> salários por hora aberta, aluguel e impostos toda segunda. Saldo negativo paga juros.</li>
     <li><b>Estações</b> mudam a cada 14 dias. Coney Island lota no verão e esvazia no inverno; a neve derruba a sorveteria e ajuda o café.</li>
     <li><b>Níveis</b> sobem com o patrimônio e liberam bairros, negócios, imóveis maiores e campanhas.</li>
