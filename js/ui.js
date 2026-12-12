@@ -422,7 +422,7 @@ UI.shortLine = s => {
   const list = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' e ' + parts[parts.length - 1] : parts[0];
   return `<p class="small warnline">${sh.why === 'cash'
     ? `No último pedido faltou dinheiro: ficaram de fora ${list}.`
-    : `No último pedido não coube tudo no depósito, e o gerente dividiu o espaço entre os produtos: ficaram de fora ${list}.${dead ? ` Produtos sem expositor ocupam ${dead} un. do depósito.` : ''} Um ponto maior ou menos tipos de produto resolvem.`}</p>`;
+    : `No último pedido não coube tudo no depósito e nos expositores, e o gerente dividiu o espaço entre os produtos: ficaram de fora ${list}.${dead ? ` Produtos sem expositor ocupam ${dead} un. do depósito.` : ''} Um ponto maior ou menos tipos de produto resolvem.`}</p>`;
 };
 UI.mgrLine = (s, p) => {
   const avg = sim.avgSold(s, p), dry = sim.avgDry(s, p), t = sim.target(s, p);
@@ -548,7 +548,7 @@ P.estoque = s => {
   }).join('');
   return `
   <section class="card"><div class="row"><h3>Depósito</h3><b>${used} / ${cap} un.</b></div>${meter(used, cap, used > cap * .9 ? 'bad' : 'gold')}
-    <p class="small">${rep ? 'Seu repositor leva o estoque do depósito para os expositores.' : 'Sem repositor: você precisa repor os expositores.'} ${mgr ? 'O gerente calcula quanto manter de cada produto pelas vendas dos últimos dias e faz os pedidos sozinho às 21h.' : 'Um gerente calcula o estoque pelas vendas e faz os pedidos sozinho.'}</p>
+    <p class="small">As entregas enchem primeiro os expositores; o que sobra fica no depósito. ${rep ? 'Durante o dia, seu repositor leva o estoque do depósito para os expositores.' : 'Sem repositor, durante o dia você precisa repor os expositores.'} ${mgr ? 'O gerente calcula quanto manter de cada produto pelas vendas dos últimos dias e faz os pedidos sozinho às 21h.' : 'Um gerente calcula o estoque pelas vendas e faz os pedidos sozinho.'}</p>
     ${UI.shortLine(s)}
     ${rep ? '' : '<div class="btns"><button class="btn small primary" data-a="restock">Repor expositores (−4 energia)</button></div>'}
   </section>

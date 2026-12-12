@@ -33,7 +33,8 @@ a cada 30 s e ao fechar a aba).
   desistem se o preço está alto ou o produto acabou, fazem fila no caixa, sentam nas
   mesas e saem satisfeitos ou não. A satisfação vira reputação, que traz mais clientes.
 - **Estoque e logística**: depósito com capacidade, pedidos normais (chegam às 6h) ou
-  expressos (+30%), reposição dos expositores.
+  expressos (+30%). As entregas enchem primeiro os expositores do produto e o resto vai para
+  o depósito; durante o dia é preciso repor os expositores (você ou um repositor).
 - **Equipe**: atendentes, repositores, limpeza e gerente, com habilidade, traços de
   personalidade, faltas e salário por hora.
 - **Gerente**: calcula sozinho quanto manter de cada produto pelas vendas dos últimos dias

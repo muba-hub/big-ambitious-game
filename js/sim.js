@@ -160,11 +160,31 @@ sim.ambience = s => {
 };
 sim.dispCap = (s, p) => s.items.reduce((n, it) => n + (it.prod === p ? EQ(it.eq).cap : 0), 0);
 sim.dispStock = (s, p) => s.items.reduce((n, it) => n + (it.prod === p ? it.stock : 0), 0);
+/* Espaço vazio nos expositores (que funcionam) de um produto. */
+sim.dispFree = (s, p) => s.items.reduce((n, it) => n + (it.prod === p && !it.broken ? Math.max(0, EQ(it.eq).cap - it.stock) : 0), 0);
+sim.pendOf = (s, p) => s.pending.reduce((n, o) => n + (o.p === p ? o.q : 0), 0);
+/* Ocupação do depósito: mercadoria guardada + a parte dos pedidos a caminho que não cabe nos
+   expositores do produto (as entregas enchem primeiro os expositores, o resto vai para o depósito). */
 sim.storageUsed = s => {
   let n = 0;
   for (const p in s.storage) n += s.storage[p];
-  for (const o of s.pending) n += o.q;
+  const pend = {};
+  for (const o of s.pending) pend[o.p] = (pend[o.p] || 0) + o.q;
+  for (const p in pend) n += Math.max(0, pend[p] - sim.dispFree(s, p));
   return n;
+};
+/* Quanto ainda dá para pedir de um produto: espaço livre no depósito + espaço vazio nos expositores dele. */
+sim.roomFor = (s, p) => Math.max(0, DZ.SIZES[s.size].cap - sim.storageUsed(s)) + Math.max(0, sim.dispFree(s, p) - sim.pendOf(s, p));
+/* Recebe mercadoria: enche primeiro os expositores do produto (os mais vazios antes), o resto vai para o depósito. */
+sim.receive = (s, p, q) => {
+  const its = s.items.filter(it => it.prod === p && !it.broken).sort((a, b) => a.stock / EQ(a.eq).cap - b.stock / EQ(b.eq).cap);
+  for (const it of its) {
+    if (q <= 0) break;
+    const m = Math.min(q, EQ(it.eq).cap - it.stock);
+    if (m > 0) { it.stock += m; q -= m; }
+  }
+  if (q > 0) s.storage[p] = (s.storage[p] || 0) + q;
+  return q;
 };
 sim.peak = (b, h) => { for (const [a, z, m] of b.peaks) if (h >= a && h < z) return m; return 1; };
 sim.mktMult = s => { let m = 1; for (const c of s.mkt) m *= DZ.MKT[c.k].m; return Math.min(2.6, m); };
@@ -667,12 +687,12 @@ sim.deliver = () => {
   const S = st();
   const names = [];
   for (const s of S.stores) {
-    let got = 0;
-    for (const o of s.pending) if (o.at <= S.t + 1) { s.storage[o.p] = (s.storage[o.p] || 0) + o.q; got += o.q; o.q = 0; }
+    let left = 0;
+    for (const o of s.pending) if (o.at <= S.t + 1) { left += sim.receive(s, o.p, o.q); o.q = 0; }
     s.pending = s.pending.filter(o => o.q > 0);
-    if (got && !s.staff.some(e => e.role === 'repositor')) names.push(s.name);
+    if (left && !s.staff.some(e => e.role === 'repositor')) names.push(s.name);
   }
-  if (names.length) emit(`Entregas chegaram em ${names.join(', ')}. Reponha os expositores.`, 'note');
+  if (names.length) emit(`Entregas chegaram em ${names.join(', ')}: os expositores foram abastecidos e o resto ficou no depósito. Reponha durante o dia.`, 'note');
 };
 /* ---------------- gerente: estoque automático ----------------
    Vendas médias dos últimos dias (até 5). null = ainda não há um dia completo de vendas. */
@@ -838,7 +858,7 @@ sim.autoOrder = () => {
   const S = st(), day = U.day(S.t);
   for (const s of S.stores) {
     if (!s.staff.some(e => e.role === 'gerente' && !e.absent)) continue;
-    let free = DZ.SIZES[s.size].cap - sim.storageUsed(s), budget = S.cash;
+    let free = Math.max(0, DZ.SIZES[s.size].cap - sim.storageUsed(s)), budget = S.cash;
     const L = [];
     for (const p of sim.offered(s)) {
       const pend = s.pending.reduce((n, o) => n + (o.p === p ? o.q : 0), 0);
@@ -847,7 +867,8 @@ sim.autoOrder = () => {
       if (need <= 0) continue;
       const avg = sim.avgSold(s, p);
       const dem = Math.max(1, avg == null ? sim.dispCap(s, p) * .5 : avg + sim.avgDry(s, p));
-      L.push({ p, have, need, want: need, dem, unit: sim.unitCost(s, p), q: 0 });
+      // dr: espaço vazio nos expositores do produto, que a entrega enche sem usar o depósito
+      L.push({ p, have, need, want: need, dem, unit: sim.unitCost(s, p), q: 0, dr: Math.max(0, sim.dispFree(s, p) - pend) });
     }
     /* Divide o espaço do depósito e o dinheiro: cada lote de 5 vai para o produto que acabaria
        primeiro (menos dias de estoque), para nenhum produto ficar sem pedido por estar no fim da lista. */
@@ -856,9 +877,10 @@ sim.autoOrder = () => {
       let best = null, bd = Infinity;
       for (const o of L) if (o.q < o.need) { const d = (o.have + o.q) / o.dem; if (d < bd) { bd = d; best = o; } }
       if (!best) break;
-      const step = Math.min(5, best.need - best.q, free, Math.floor(budget / best.unit));
-      if (step <= 0) { lack = lack || (free <= 0 ? 'room' : 'cash'); best.need = best.q; continue; }
-      best.q += step; free -= step; budget -= step * best.unit;
+      const step = Math.min(5, best.need - best.q, best.dr + free, Math.floor(budget / best.unit));
+      if (step <= 0) { lack = lack || (best.dr + free <= 0 ? 'room' : 'cash'); best.need = best.q; continue; }
+      const inDisp = Math.min(step, best.dr);
+      best.q += step; best.dr -= inDisp; free -= step - inDisp; budget -= step * best.unit;
     }
     let spent = 0;
     for (const o of L) {
@@ -873,7 +895,7 @@ sim.autoOrder = () => {
     if (low.length) {
       const names = low.map(o => DZ.PRODUCTS[o.p].n), list = names.length > 1 ? names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1] : names[0];
       if (s.short.why === 'cash') emit(`Gerente de ${s.name} não conseguiu pedir tudo: faltou dinheiro no caixa. ${list} ${names.length > 1 ? 'podem' : 'pode'} acabar amanhã.`, 'bad');
-      else emit(`Gerente de ${s.name}: o depósito não comporta tudo, então ele dividiu o espaço entre os produtos. ${list} ${names.length > 1 ? 'podem' : 'pode'} acabar amanhã.`, 'info');
+      else emit(`Gerente de ${s.name}: o depósito e os expositores não comportam tudo, então ele dividiu o espaço entre os produtos. ${list} ${names.length > 1 ? 'podem' : 'pode'} acabar amanhã.`, 'info');
     }
     const adv = sim.advice(s), seen = s.advSeen || [];
     const fresh = adv.filter(a => !seen.includes(a.id));
@@ -1126,14 +1148,14 @@ sim.order = (s, p, q, express, silent) => {
   const S = st();
   q = Math.floor(q);
   if (!(q > 0)) return 'Quantidade inválida.';
-  const free = DZ.SIZES[s.size].cap - sim.storageUsed(s);
-  if (free <= 0) return 'O depósito está cheio.';
-  if (q > free) { q = free; if (!silent) emit(`Depósito quase cheio: pedido ajustado para ${q} un.`, 'info'); }
+  const free = sim.roomFor(s, p);
+  if (free <= 0) return `O depósito e os expositores de ${DZ.PRODUCTS[p].n} estão cheios.`;
+  if (q > free) { q = free; if (!silent) emit(`Não cabe tudo no depósito e nos expositores: pedido ajustado para ${q} un.`, 'info'); }
   const unit = sim.unitCost(s, p);
   const cost = unit * q * (express ? 1.3 : 1);
   if (S.cash < cost) return `Faltam ${U.money(cost - S.cash)} para esse pedido.`;
   S.cash -= cost;
-  if (express) { s.storage[p] = (s.storage[p] || 0) + q; S.day.other += cost - unit * q; }
+  if (express) { sim.receive(s, p, q); S.day.other += cost - unit * q; }
   else {
     const day0 = Math.floor(S.t / 1440) * 1440;
     const at = (S.t % 1440) < 360 ? day0 + 360 : day0 + 1440 + 360;
