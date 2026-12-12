@@ -52,7 +52,7 @@ U.stars = rep => {
 
 DZ.blankDay = () => ({ rev: 0, cogs: 0, wages: 0, rent: 0, mkt: 0, other: 0, gig: 0, cust: 0, lost: 0, gx: {} });
 DZ.blankToday = () => ({ rev: 0, cogs: 0, wages: 0, cust: 0, served: 0, lost: 0, satSum: 0, satN: 0,
-  sold: {}, out: {}, dry: {}, aband: 0, noSeat: 0, waitSum: 0, waitN: 0, cleanSum: 0, cleanN: 0, repSum: 0, repN: 0, mkt: 0, other: 0, ox: {}, brk: {} });
+  sold: {}, out: {}, dry: {}, aband: 0, noSeat: 0, waitSum: 0, waitN: 0, cleanSum: 0, cleanN: 0, repSum: 0, repN: 0, mkt: 0, other: 0, ox: {}, brk: {}, srv: {}, busy: {}, busyH: {} });
 
 DZ.newGame = () => {
   const S = {
@@ -99,7 +99,11 @@ DZ.migrate = S => {
     s.today = Object.assign(DZ.blankToday(), s.today || {});
     s.mkt = s.mkt || []; s.pending = s.pending || []; s.target = s.target || {};
     s.storage = s.storage || {}; s.prices = s.prices || {}; s.staff = s.staff || [];
+    // cada funcionário tem a própria frequência de faltas (média de 4% por dia)
+    for (const e of s.staff) if (e.absP == null) e.absP = e.trait === 'pontual' ? 0 : Math.round((.01 + Math.random() * .06) * 1000) / 1000;
   }
+  for (const c of S.candidates) if (c.absP == null) c.absP = c.trait === 'pontual' ? 0 : Math.round((.01 + Math.random() * .06) * 1000) / 1000;
+  if (S.hr) S.hr = Object.assign({ absP: .04, absent: false, log: [] }, S.hr, { opts: Object.assign({ cover: true, hire: true, fire: true }, S.hr.opts || {}) });
   if (S.view === 'store' && !S.stores.some(s => s.id === S.sel)) S.view = 'city';
   if (!S.nyc) DZ.toNYC(S);
   return S;

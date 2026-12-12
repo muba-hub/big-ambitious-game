@@ -415,6 +415,10 @@ sim.regTick = (s, r, dt) => {
   if (a.path && a.path.length) return;
   a.serving = true;
   r._prog = (r._prog || 0) + dt * r._staff.speed;
+  if (r._staff.emp) {
+    const b = s.today.busy || (s.today.busy = {}), bh = s.today.busyH || (s.today.busyH = {}), h = Math.floor(U.hour(st().t));
+    b[r._staff.emp] = (b[r._staff.emp] || 0) + dt; bh[h] = (bh[h] || 0) + dt;
+  }
   const need = .9 + .3 * a.cart.reduce((n, c) => n + c.q, 0);
   if (r._prog >= need) {
     r._prog = 0;
@@ -434,6 +438,7 @@ sim.pay = (s, a, r) => {
   S.stats.sales++; S.stats.revenue += rev;
   a.paid = true;
   a.friendly = r._staff && r._staff.trait === 'simpatico';
+  if (r._staff && r._staff.emp) { const v = s.today.srv || (s.today.srv = {}); v[r._staff.emp] = (v[r._staff.emp] || 0) + 1; }
   sim.fx(s, r.x + EQ(r.eq).w / 2, r.y + .2, '+' + U.money(rev), '#1f9d55');
   a.bub = { k: 'pay', t: 1.2 };
   if (DZ.BIZ[s.biz].food && Math.random() < .55) {
@@ -648,7 +653,8 @@ const coverNews = ({ got, lost }) => {
   for (const [g, home, o] of got) emit(`${g.name}, gerente de ${home.name}, também vai cuidar de ${o.name} (mesmo bairro, sem salário a mais).`, 'good');
 };
 sim.recover = () => coverNews(sim.autoCover());
-sim.speed = (e, mgr) => (.6 + .2 * e.skill) * (e.trait === 'rapido' ? 1.2 : e.trait === 'distraido' ? .85 : 1) * (mgr ? 1.1 : 1);
+// e.sub: faltou e o RH pôs um temporário da agência no lugar (habilidade média, sem traço, um pouco mais lento)
+sim.speed = (e, mgr) => (e.sub ? .9 : (.6 + .2 * e.skill) * (e.trait === 'rapido' ? 1.2 : e.trait === 'distraido' ? .85 : 1)) * (mgr ? 1.1 : 1);
 sim.assign = (s, open) => {
   const S = st();
   const regs = sim.registers(s);
@@ -656,7 +662,7 @@ sim.assign = (s, open) => {
   const mgr = sim.mgrOn(s);
   const pool = [];
   if (S.player.reg === s.id && !S.player.busy) pool.push({ player: true, speed: 1.2, trait: null });
-  if (working) for (const e of s.staff) if (e.role === 'caixa' && !e.absent) pool.push({ emp: e.id, speed: sim.speed(e, mgr), trait: e.trait });
+  if (working) for (const e of s.staff) if (e.role === 'caixa' && !e.absent) pool.push({ emp: e.id, speed: sim.speed(e, mgr), trait: e.sub ? null : e.trait });
   regs.forEach((r, i) => { r._staff = pool[i] || null; });
   return working;
 };
@@ -823,7 +829,7 @@ sim.onHour = h => {
     s.today.cleanSum += s.clean; s.today.cleanN++;
     s.today.repSum = (s.today.repSum || 0) + s.rep; s.today.repN = (s.today.repN || 0) + 1;
     let w = 0;
-    for (const e of s.staff) if (!e.absent && e.role !== 'gerente') w += e.wage;
+    for (const e of s.staff) if (!e.absent && e.role !== 'gerente') w += e.wage * (e.sub ? sim.TEMP_X : 1);
     if (w) { S.cash -= w; S.day.wages += w; s.today.wages += w; }
   }
   /* Gerente: um salário só, nas horas em que pelo menos uma das lojas dele está aberta,
@@ -832,8 +838,9 @@ sim.onHour = h => {
     if (g.role !== 'gerente' || g.absent) continue;
     const open = sim.mgrStores(home, g).filter(o => o.active && ph >= o.open && ph < o.close);
     if (!open.length) continue;
-    S.cash -= g.wage; S.day.wages += g.wage;
-    for (const o of open) o.today.wages += g.wage / open.length;
+    const gw = g.wage * (g.sub ? sim.TEMP_X : 1);
+    S.cash -= gw; S.day.wages += gw;
+    for (const o of open) o.today.wages += gw / open.length;
   }
   if (h === 6) sim.deliver();
   if (h === 21) sim.autoOrder();
@@ -1006,9 +1013,10 @@ sim.advice = s => {
   if (s.biz === 'boutique' && !has('provador') && fits('provador')) add({ id: 'provador', act: 'buy', eq: 'provador', cost: EQ('provador').p, t: 'Um provador', why: 'Clientes de roupa compram mais felizes quando podem experimentar.', pri: 62 });
   out.sort((a, b) => b.pri - a.pri);
   const v = out.slice(0, 4);
-  s._adv = { key, v };
+  s._adv = { key, v, all: out };
   return v;
 };
+sim.adviceAll = s => (sim.advice(s), s._adv.all);
 sim.takeAdvice = (s, id, spot) => {
   const a = sim.advice(s).find(x => x.id === id);
   if (!a) return 'Essa sugestão não vale mais.';
@@ -1100,13 +1108,14 @@ sim.daySummary = live => {
     return { id: s.id, n: s.name, biz: s.biz, dist: s.district, active: !!s.active, cust: t.cust, served: t.served, rev: t.rev, cogs: t.cogs, wages: t.wages,
       rent, mkt, other, ox: Object.assign({}, t.ox || {}), profit: t.rev - t.cogs - t.wages - rent - mkt - other,
       sat: t.satN ? t.satSum / t.satN : null, rep: s.rep, aband: t.aband || 0, lost: t.lost || 0, noSeat: t.noSeat || 0, brk: nbrk,
-      absent: s.staff.filter(e => e.absent).map(e => e.name), outs };
+      absent: s.staff.filter(e => e.absent).map(e => e.name), subs: s.staff.filter(e => e.sub).map(e => e.name), outs };
   });
   return { d: day, live: !!live, stores, gig: d.gig, rentPaid: d.rent, gx: Object.assign({}, d.gx || {}),
     cash: d.rev + d.gig - d.cogs - d.wages - d.rent - d.mkt - d.other };
 };
 sim.onDay = () => {
   const S = st(), d = S.day;
+  if (S.hr && !S.hr.absent) { S.cash -= sim.HR_WAGE; d.other += sim.HR_WAGE; gx('Salário do RH', sim.HR_WAGE); }
   const profit = d.rev + d.gig - d.cogs - d.wages - d.rent - d.mkt - d.other;
   const sum = sim.daySummary(false);
   S.sums = S.sums || [];
@@ -1123,13 +1132,15 @@ sim.onDay = () => {
   S.week.profit += profit;
   S.yday = d;
   S.day = DZ.blankDay();
+  const today = U.day(S.t), absList = [];
+  if (S.hr) S.hr.absent = Math.random() < S.hr.absP;
   for (const s of S.stores) {
     const t = s.today;
     s.hist = s.hist || [];
     s.hist.push({ rev: t.rev, cogs: t.cogs, profit: t.rev - t.cogs - t.wages, cust: t.cust, sat: t.satN ? t.satSum / t.satN : null,
       sold: t.sold, out: t.out, dry: t.dry || {}, aband: t.aband, noSeat: t.noSeat, wq: t.waitN ? t.waitSum / t.waitN : 0, clean: t.cleanN ? t.cleanSum / t.cleanN : null,
       rep: t.repN ? t.repSum / t.repN : s.rep, d: U.day(S.t) - 1, brk: t.brk || {}, noRep: !s.staff.some(e => e.role === 'repositor' && !e.absent),
-      absR: s.staff.filter(e => e.absent).reduce((m, e) => (m[e.role] = (m[e.role] || 0) + 1, m), {}) });
+      absR: s.staff.filter(e => e.absent).reduce((m, e) => (m[e.role] = (m[e.role] || 0) + 1, m), {}), srv: t.srv || {}, busy: t.busy || {}, busyH: t.busyH || {}, openMin: Math.max(0, s.close - s.open) * 60 });
     if (s.hist.length > 14) s.hist.shift();
     s.yday = t;
     s.today = DZ.blankToday();
@@ -1137,15 +1148,14 @@ sim.onDay = () => {
     for (const m of s.mkt) m.days--;
     s.mkt = s.mkt.filter(m => m.days > 0);
     for (const m of s.mkt) { const c = DZ.MKT[m.k].cost; S.cash -= c; S.day.mkt += c; s.today.mkt += c; }
-    const absent = [];
-    for (const e of s.staff) { e.absent = e.trait !== 'pontual' && Math.random() < .04; if (e.absent) absent.push(e.name); }
-    if (absent.length) {
-      const g = s.staff.find(e => e.role === 'gerente' && e.absent);
-      const gs = g ? sim.mgrStores(s, g) : [];
-      const where = gs.length > 1 ? ` em ${gs.slice(0, -1).map(o => o.name).join(', ')} e ${gs[gs.length - 1].name}` : '';
-      emit(`${absent.length > 1 ? absent.slice(0, -1).join(', ') + ' e ' + absent[absent.length - 1] + ' faltaram' : absent[0] + ' faltou'} hoje em ${s.name}.${g ? ` Sem o gerente, ninguém faz o pedido de estoque esta noite${where}.` : ''}`, 'bad');
+    for (const e of s.staff) {
+      e.sub = false;
+      e.absent = Math.random() < sim.absRate(e);
+      if (e.absent) { e.abs = (e.abs || []).filter(x => x > today - 14); e.abs.push(today); absList.push([s, e]); }
     }
   }
+  sim.hrCover(absList);
+  sim.hrManage();
   if (S.cash < 0) { const i = -S.cash * .01; S.cash -= i; S.day.other += i; gx('Juros do cheque especial', i); emit('Saldo negativo: o banco cobrou juros de cheque especial.', 'bad'); }
   const se = DZ.season(S.t);
   if (DZ.seasonDay(S.t) === 1) emit(`${se.n} em Nova York! ${DZ.SEASON_TIP[se.id]}`, 'info');
@@ -1235,20 +1245,126 @@ sim.refreshListings = all => {
     D.listings.sort((a, b) => a.rent - b.rent);
   }
 };
-sim.makeCand = () => {
+/* ---------------- RH do grupo ----------------
+   Um só para todas as lojas (libera com 4 lojas), salário fixo por dia. Cobre faltas com temporários
+   da agência (1,5× o salário de quem faltou, que não recebe), contrata quando a análise da loja pede
+   gente por 2 dias seguidos e troca quem falta demais ou atendente que fica parado. Também pode faltar. */
+sim.HR_WAGE = 300; sim.HR_MIN = 4; sim.TEMP_X = 1.5;
+sim.absRate = e => e.trait === 'pontual' ? 0 : (e.absP != null ? e.absP : .04);
+sim.absCount = e => { const d = U.day(st().t); return (e.abs || []).filter(x => x > d - 14).length; };
+const usd = v => 'US$ ' + U.num(Math.round(v));
+const andL = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1] : a[0] || '';
+const hrLog = (msg, kind) => { const S = st(); S.hr.log.unshift({ d: U.day(S.t), t: msg }); S.hr.log.length = Math.min(S.hr.log.length, 30); emit(msg, kind || 'good'); };
+sim.hireHR = () => {
   const S = st();
-  const role = U.wpick({ caixa: 4, repositor: 2, limpeza: 2, gerente: 1.2 });
+  if (S.hr) return 'O grupo já tem RH.';
+  if (S.stores.length < sim.HR_MIN) return `O RH libera com ${sim.HR_MIN} lojas.`;
+  S.hr = { name: U.pick(DZ.FIRST) + ' ' + U.pick(DZ.LAST), since: U.day(S.t), absP: .04, absent: false, hue: U.ri(0, 359), opts: { cover: true, hire: true, fire: true }, log: [] };
+  // começa já cobrindo as faltas de hoje
+  sim.hrCover(S.stores.flatMap(s => s.staff.filter(e => e.absent).map(e => [s, e])));
+  return null;
+};
+sim.fireHR = () => {
+  const S = st();
+  if (!S.hr) return;
+  S.cash -= sim.HR_WAGE; S.day.other += sim.HR_WAGE; gx('Demissão do RH', sim.HR_WAGE);
+  for (const s of S.stores) for (const e of s.staff) if (e.sub) { e.sub = false; e.absent = true; }
+  S.hr = null;
+};
+/* nota do candidato para o RH: habilidade, traço e faltas (o RH checa as referências) */
+const hrScore = c => c.skill + (c.trait === 'rapido' ? 1 : 0) + (c.trait === 'simpatico' && c.role === 'caixa' ? 1 : 0) - (c.trait === 'distraido' ? 1.5 : 0) - sim.absRate(c) * 40 - (c.wage / DZ.ROLES[c.role].wage - 1) * 2;
+/* melhor candidato da função; se não houver um bom, recruta pela agência (3 opções) */
+sim.hrPick = (role, min) => {
+  const S = st();
+  let best = S.candidates.filter(c => c.role === role).sort((a, b) => hrScore(b) - hrScore(a))[0];
+  if (!best || hrScore(best) < 2.5) {
+    const opts = [0, 1, 2].map(() => sim.makeCand(role)).sort((a, b) => hrScore(b) - hrScore(a));
+    if (!best || hrScore(opts[0]) > hrScore(best)) { best = opts[0]; S.candidates.push(best); }
+  }
+  return best && (min == null || hrScore(best) > min) ? best : null;
+};
+sim.hrCover = list => {
+  const S = st(), hr = S.hr, on = hr && !hr.absent && hr.opts.cover;
+  const cov = [], miss = new Map();
+  for (const [s, e] of list) {
+    if (on) { e.absent = false; e.sub = true; cov.push([s, e]); }
+    else { if (!miss.has(s)) miss.set(s, []); miss.get(s).push(e); }
+  }
+  for (const [s, es] of miss) {
+    const g = es.find(e => e.role === 'gerente'), gs = g ? sim.mgrStores(s, g) : [];
+    const where = gs.length > 1 ? ` em ${andL(gs.map(o => o.name))}` : '';
+    emit(`${andL(es.map(e => e.name))} ${es.length > 1 ? 'faltaram' : 'faltou'} hoje em ${s.name}.${g ? ` Sem o gerente, ninguém faz o pedido de estoque esta noite${where}.` : ''}${hr && hr.absent && hr.opts.cover ? ` ${hr.name}, do RH, também faltou: ninguém chamou temporário.` : ''}`, 'bad');
+  }
+  if (cov.length) {
+    const extra = cov.reduce((n, [s, e]) => n + e.wage * (sim.TEMP_X - 1) * Math.max(0, s.close - s.open), 0);
+    hrLog(`${andL(cov.map(([s, e]) => `${e.name} (${s.name})`))} ${cov.length > 1 ? 'faltaram' : 'faltou'} hoje. ${hr.name}, do RH, chamou ${cov.length > 1 ? cov.length + ' temporários' : 'um temporário'} da agência: uns ${usd(extra)} a mais em salários hoje.`, 'info');
+  }
+};
+sim.hrManage = () => {
+  const S = st(), hr = S.hr;
+  if (!hr || hr.absent) return;
+  const day = U.day(S.t);
+  for (const s of S.stores.slice()) {
+    if (!s.active) continue;
+    s.hrSeen = s.hrSeen || {}; s.hrFired = s.hrFired || {};
+    if (hr.opts.fire) {
+      // quem falta demais: 3 faltas ou mais em 14 dias, trocado por alguém melhor (o gerente fica fora: é decisão sua)
+      for (const e of s.staff.slice()) {
+        if (e.role === 'gerente' || day - (e.since || 0) < 7) continue;
+        const n = sim.absCount(e);
+        if (n < 3) continue;
+        const c = sim.hrPick(e.role);
+        if (!c || sim.absRate(c) >= sim.absRate(e)) continue;
+        sim.fire(s, e.id);
+        sim.hire(c.id, s);
+        hrLog(`${hr.name}, do RH, trocou ${e.name} (${DZ.ROLES[e.role].n.toLowerCase()}, faltou ${n} vezes em 14 dias) por ${c.name} em ${s.name}. A demissão custou ${usd(e.wage * 8)}.`);
+      }
+      /* atendente sobrando: com 2 ou mais, se nos últimos 3 dias (sem faltas e sem fila) os outros dariam
+         conta do caixa de todos ficando ocupados menos de 60% na hora de mais movimento */
+      const H = (s.hist || []).slice(-3), cs = s.staff.filter(e => e.role === 'caixa'), k = cs.length;
+      if (H.length === 3 && k >= 2 && H.every(h => h.busyH && !(h.absR && h.absR.caixa) && (h.aband || 0) < 2)) {
+        const use = Math.max(...H.map(h => Math.max(0, ...Object.values(h.busyH)) / ((k - 1) * 60)));
+        const mine = e => H.reduce((n, h) => n + (h.busy[e.id] || 0), 0);
+        const idle = cs.filter(e => day - (e.since || 0) >= 7).sort((a, b) => mine(a) - mine(b))[0];
+        if (idle && use < .6) {
+          sim.fire(s, idle.id);
+          s.hrFired.caixa = day;
+          hrLog(`${hr.name}, do RH, demitiu ${idle.name} em ${s.name}: sobrava atendente (mesmo na hora de mais movimento, os outros ficariam ocupados só ${Math.round(use * 100)}% do tempo). Economia de uns ${usd(idle.wage * Math.max(0, s.close - s.open))} por dia; a demissão custou ${usd(idle.wage * 8)}.`);
+        }
+      }
+    }
+    if (hr.opts.hire) {
+      // contrata quando a análise da loja pede gente por 2 dias seguidos
+      const need = new Set(sim.adviceAll(s).filter(a => a.act === 'hire' && a.role !== 'gerente').map(a => a.role));
+      for (const r of ['caixa', 'repositor', 'limpeza']) {
+        if (!need.has(r)) { delete s.hrSeen[r]; continue; }
+        s.hrSeen[r] = (s.hrSeen[r] || 0) + 1;
+        if (s.hrSeen[r] < 2 || (s.hrFired[r] && day - s.hrFired[r] < 7) || s.staff.length >= sim.maxStaff(s) || S.cash < 1000) continue;
+        const c = sim.hrPick(r);
+        if (!c || sim.hire(c.id, s)) continue;
+        delete s.hrSeen[r];
+        const why = { caixa: 'a fila estava longa com caixa sem ninguém', repositor: 'os expositores viviam vazios com mercadoria no depósito', limpeza: 'a loja passava o dia suja' }[r];
+        hrLog(`${hr.name}, do RH, contratou ${c.name} (${DZ.ROLES[r].n.toLowerCase()}, ${U.money(c.wage)}/h) para ${s.name}: ${why}.`);
+      }
+    }
+  }
+};
+sim.makeCand = role => {
+  const S = st();
+  role = role || U.wpick({ caixa: 4, repositor: 2, limpeza: 2, gerente: 1.2 });
   const skill = U.wpick({ 1: 2, 2: 3, 3: 3, 4: 2, 5: 1 }) | 0;
   const trait = Math.random() < .6 ? U.pick(Object.keys(DZ.TRAITS)) : null;
   let wage = DZ.ROLES[role].wage * (.75 + .12 * skill) * U.rand(.92, 1.08);
   if (trait === 'economico') wage *= .85;
-  return { id: S.nid++, name: U.pick(DZ.FIRST) + ' ' + U.pick(DZ.LAST), role, skill: +skill, trait, wage: Math.round(wage * 2) / 2, hue: U.ri(0, 359) };
+  // frequência de faltas de cada um (1% a 7% por dia, média 4%); o jogador só vê o histórico, o RH checa as referências
+  const absP = trait === 'pontual' ? 0 : Math.round(U.rand(.01, .07) * 1000) / 1000;
+  return { id: S.nid++, name: U.pick(DZ.FIRST) + ' ' + U.pick(DZ.LAST), role, skill: +skill, trait, wage: Math.round(wage * 2) / 2, hue: U.ri(0, 359), absP };
 };
 sim.refreshCandidates = () => {
   const S = st();
   S.candidates = [];
   for (let i = 0; i < 6; i++) S.candidates.push(sim.makeCand());
-  if (!S.candidates.some(c => c.role === 'caixa')) S.candidates[0] = Object.assign(sim.makeCand(), { role: 'caixa' });
+  if (!S.candidates.some(c => c.role === 'caixa')) S.candidates[0] = sim.makeCand('caixa');
 };
 
 /* ---------------- ações do jogador (retornam texto de erro ou nada) ---------------- */
@@ -1274,6 +1390,7 @@ sim.rent = (did, lid, biz, name) => {
   S.stores.push(s);
   S.districts[did].listings = S.districts[did].listings.filter(l => l !== L);
   sim.recover();
+  if (S.stores.length === sim.HR_MIN && !S.hr) emit(`Com ${sim.HR_MIN} lojas, já dá para contratar um RH para o grupo: ele cobre as faltas com temporários, contrata e troca quem falta demais. Veja na aba Equipe.`, 'info');
   return s;
 };
 sim.buyProperty = s => {

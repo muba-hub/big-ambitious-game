@@ -406,6 +406,7 @@ P.resumo = () => {
     if (o.absent.length) flags.push(['bad', `${andList(o.absent)} ${plural(o.absent.length, 'faltou', 'faltaram')}`]);
     for (const [n, q] of o.outs) flags.push(['bad', `Faltou ${n} para ${q} clientes`]);
     if (o.brk) flags.push(['bad', `${o.brk} ${plural(o.brk, 'cliente achou', 'clientes acharam')} um equipamento quebrado`]);
+    if ((o.subs || []).length) flags.push(['mute', `${andList(o.subs)} ${plural(o.subs.length, 'faltou', 'faltaram')}: temporário do RH`]);
     if (o.aband >= 3) flags.push(['bad', `${o.aband} desistiram na fila`]);
     if (o.noSeat >= 3) flags.push(['', `${o.noSeat} ficaram sem lugar para sentar`]);
     for (const k of Object.keys(o.ox)) if (k === 'Multa da fiscalização') flags.push(['bad', 'Multa da fiscalização']);
@@ -710,7 +711,7 @@ P.equipe = s => {
   const st = S();
   const hours = Math.max(0, s.close - s.open);
   const daily = s.staff.reduce((n, e) => n + e.wage * hours, 0);
-  const staff = s.staff.map(e => `<li class="li emp"><div><b>${esc(e.name)}</b><small>${esc(DZ.ROLES[e.role].n)} · ${'★'.repeat(e.skill)}${'☆'.repeat(5 - e.skill)}${e.trait ? ' · ' + esc(DZ.TRAITS[e.trait].n) : ''}${e.absent ? ' · <span class="neg">faltou hoje</span>' : ''}</small></div>
+  const staff = s.staff.map(e => `<li class="li emp"><div><b>${esc(e.name)}</b><small>${esc(DZ.ROLES[e.role].n)} · ${'★'.repeat(e.skill)}${'☆'.repeat(5 - e.skill)}${e.trait ? ' · ' + esc(DZ.TRAITS[e.trait].n) : ''}${e.absent ? ' · <span class="neg">faltou hoje</span>' : e.sub ? ' · faltou hoje, temporário do RH no lugar' : ''}${sim.absCount(e) ? ` · ${sim.absCount(e)} ${sim.absCount(e) > 1 ? 'faltas' : 'falta'} em 14 dias` : ''}</small></div>
     <div class="end"><span>${M(e.wage)}/h</span><button class="btn small ghost" data-a="fire" data-id="${e.id}">Demitir</button></div></li>`).join('');
   const regs = sim.registers(s).length;
   const cashiers = s.staff.filter(e => e.role === 'caixa').length;
@@ -724,11 +725,30 @@ P.equipe = s => {
     ${staff ? `<ul class="list">${staff}</ul>` : '<p class="small mute">Ninguém contratado ainda. Enquanto isso, é você no caixa.</p>'}
     <p class="small">Folha estimada: <b>${M(daily)}</b> por dia (${hours}h abertas)${s.staff.some(e => e.role === 'gerente') ? '; o salário do gerente é dividido entre as lojas que ele cuida' : ''}. ${cashiers > regs ? `<span class="neg">Há mais atendentes (${cashiers}) do que caixas (${regs}).</span>` : ''} Demitir custa 8 horas de salário.</p></section>
   ${cover}
+  ${UI.hrCard()}
   <section class="card"><h3>Candidatos de hoje</h3><p class="small mute">Novos candidatos chegam toda meia-noite.</p>
     <div class="roles">${Object.values(DZ.ROLES).map(r => `<p class="small"><b>${esc(r.n)}:</b> ${esc(r.d)}</p>`).join('')}</div>
     <ul class="list">${cands || '<li class="small mute">Ninguém procurando emprego agora.</li>'}</ul></section>`;
 };
 
+/* RH do grupo: aparece na aba Equipe de todas as lojas */
+UI.hrCard = () => {
+  const st = S(), hr = st.hr, n = st.stores.length;
+  const what = `cobre as faltas com temporários da agência (custam ${String(sim.TEMP_X).replace('.', ',')}× o salário de quem faltou, que não recebe), contrata quando falta gente numa loja por 2 dias seguidos e troca quem falta demais ou atendente que fica parado`;
+  if (!hr) return `<section class="card"><div class="row"><h3>RH do grupo</h3><b>${M(sim.HR_WAGE)}/dia</b></div>
+    <p class="small">Um RH para todas as lojas: ${what}. Também pode faltar.</p>
+    ${n < sim.HR_MIN ? `<p class="small mute">Libera com ${sim.HR_MIN} lojas (você tem ${n}).</p>`
+      : `<p class="small mute">Com ${n} lojas, sai a uns US$ ${U.num(Math.round(sim.HR_WAGE / n))} por loja por dia.</p><div class="btns"><button class="btn small primary" data-a="hrHire">Contratar RH</button></div>`}</section>`;
+  const subs = st.stores.reduce((m, s) => m + s.staff.filter(e => e.sub).length, 0);
+  const now = hr.absent ? '<span class="neg">Faltou hoje: ninguém cobre as faltas nem contrata.</span>' : subs ? `Hoje: ${subs} ${subs > 1 ? 'temporários' : 'temporário'} no lugar de quem faltou.` : 'Hoje: ninguém faltou.';
+  const opt = (k, txt) => `<label class="toggle"><input type="checkbox" data-c="hrOpt" data-k="${k}" ${hr.opts[k] ? 'checked' : ''}><span>${txt}</span></label>`;
+  const log = hr.log.slice(0, 5).map(l => `<li class="li"><span class="small"><b>Dia ${l.d}:</b> ${esc(l.t)}</span></li>`).join('');
+  return `<section class="card"><div class="row"><h3>RH do grupo</h3><b>${M(sim.HR_WAGE)}/dia</b></div>
+    <p class="small"><b>${esc(hr.name)}</b> cuida das ${n} lojas: ${what}. ${now}</p>
+    <div class="opts">${opt('cover', 'Cobrir faltas com temporários')}${opt('hire', 'Contratar quando faltar gente numa loja')}${opt('fire', 'Trocar quem falta demais e demitir atendente parado')}</div>
+    ${log ? `<p class="small mute" style="margin:10px 0 0">Últimas ações</p><ul class="list tight">${log}</ul>` : ''}
+    <div class="btns"><button class="btn small ghost" data-a="hrFire">Demitir RH</button></div></section>`;
+};
 P.marketing = s => {
   const st = S(), lvl = DZ.level().n;
   const act = s.mkt.map(m => `<li class="li"><span>${esc(DZ.MKT[m.k].n)}</span><b>${m.days} ${m.days === 1 ? 'dia' : 'dias'}</b></li>`).join('');
@@ -794,6 +814,10 @@ UI.clickCity = did => {
 
 const A = {
   tab: d => { S().tab = d.t; UI.render(true); $('pane').scrollTop = 0; },
+  hrHire: () => { UI.toast(sim.hireHR(), 'bad'); if (S().hr) UI.toast(`${S().hr.name} é o RH do grupo.`, 'good'); UI.render(true); },
+  hrFire: () => UI.modal(`<h2>Demitir ${esc(S().hr.name)}, do RH?</h2><p>Custa ${M(sim.HR_WAGE)} (um dia de salário). As faltas, contratações e trocas voltam a ficar com você.</p>
+      <div class="btns"><button class="btn" data-a="closeModal">Manter</button><button class="btn danger" data-a="hrFireOk">Demitir</button></div>`),
+  hrFireOk: () => { const n = S().hr.name; UI.close(); sim.fireHR(); UI.toast(`${n} saiu do RH.`, 'info'); UI.render(true); },
   sumNav: d => { UI.sumIdx = +d.v; UI.render(true); },
   sumOpen: d => { const o = UI.sumOpen || (UI.sumOpen = new Set()), id = +d.id; if (o.has(id)) o.delete(id); else o.add(id); UI.render(true); },
   openResumo: () => { const st = S(); UI.sumIdx = null; st.tab = 'resumo'; UI.render(true); $('pane').scrollTop = 0; },
@@ -936,6 +960,7 @@ UI.help = () => UI.modal(`<h2>Como jogar</h2>
     <li><b>Clientes</b> entram, procuram produtos nos expositores, pagam no caixa e julgam preço, fila, limpeza e decoração. Isso vira reputação, e reputação traz mais clientes.</li>
     <li><b>Estoque:</b> pedidos normais chegam às 6h; o expresso chega na hora por 30% a mais. Do depósito, alguém precisa levar para os expositores.</li>
     <li><b>Equipe:</b> atendentes no caixa, repositor, limpeza e um gerente que faz os pedidos sozinho e cuida de até 3 lojas pequenas ou 2 médias do mesmo bairro (loja grande ou enorme tem gerente só dela).</li>
+    <li><b>Faltas e RH:</b> cada funcionário falta com uma frequência diferente (veja o histórico na aba Equipe). Com 4 lojas, dá para contratar um RH para o grupo: ele cobre as faltas com temporários, contrata quando falta gente e troca quem falta demais.</li>
     <li><b>Contas:</b> salários por hora aberta, aluguel e impostos toda segunda. Saldo negativo paga juros.</li>
     <li><b>Estações</b> mudam a cada 14 dias. Coney Island lota no verão e esvazia no inverno; a neve derruba a sorveteria e ajuda o café.</li>
     <li><b>Níveis</b> sobem com o patrimônio e liberam bairros, negócios, imóveis maiores e campanhas.</li>
@@ -961,6 +986,7 @@ UI.bind = () => {
     else if (k === 'open' && s) { s.open = +el.value; if (s.close - s.open < 4) s.close = Math.min(24, s.open + 4); }
     else if (k === 'close' && s) { s.close = +el.value; if (s.close - s.open < 4) s.open = Math.max(5, s.close - 4); }
     else if (k === 'pauseAlerts') S().opts.pauseAlerts = el.checked;
+    else if (k === 'hrOpt' && S().hr) S().hr.opts[el.dataset.k] = el.checked;
     else if (k === 'assign' && s) { const it = s.items.find(i => i.id === UI.selItem); if (it) sim.assignProd(s, it, el.value); }
     el.blur();
     UI.render(true);

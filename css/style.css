@@ -425,3 +425,5 @@ button { font: inherit; color: inherit; }
 .sflags .tag { margin: 0; font-weight: 700; }
 .sflags .tag.bad { background: light-dark(#fbe3e1, #4a2a2a); color: light-dark(#9c2420, #ffb3ac); }
 .sumdet { margin-top: 8px; padding: 4px 10px; border-radius: 10px; background: light-dark(#faf7f3, #2a262e); }
+.opts { margin-top: 4px; }
+.opts .toggle { min-height: 40px; margin: 2px 0; }
