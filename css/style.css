@@ -289,6 +289,7 @@ button { font: inherit; color: inherit; }
 .adv small.neg { color: var(--neg); font-weight: 700; }
 .adv .btns { margin-top: 8px; }
 @media (max-width: 560px) { .adv { grid-template-columns: 48px minmax(0, 1fr); gap: 10px; } .adv img, .advico { width: 48px; height: 36px; } .adv .btns .btn { flex: 1 1 auto; } }
+.warnline { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--neg) 12%, transparent); }
 .mgrline { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: light-dark(#f6f3ef, #2c2930); }
 .li.want { background: color-mix(in srgb, var(--yel) 22%, transparent); border-radius: 10px; padding-left: 8px; padding-right: 8px; }
 

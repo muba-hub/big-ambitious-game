@@ -835,18 +835,46 @@ sim.skipAdvice = (s, id) => {
   s._adv = null;
 };
 sim.autoOrder = () => {
-  for (const s of st().stores) {
+  const S = st(), day = U.day(S.t);
+  for (const s of S.stores) {
     if (!s.staff.some(e => e.role === 'gerente' && !e.absent)) continue;
-    let spent = 0;
+    let free = DZ.SIZES[s.size].cap - sim.storageUsed(s), budget = S.cash;
+    const L = [];
     for (const p of sim.offered(s)) {
       const pend = s.pending.reduce((n, o) => n + (o.p === p ? o.q : 0), 0);
-      const need = sim.target(s, p) - ((s.storage[p] || 0) + sim.dispStock(s, p) + pend);
-      if (need > 0) {
-        const before = st().cash;
-        if (!sim.order(s, p, need, false, true)) spent += before - st().cash;
-      }
+      const have = (s.storage[p] || 0) + sim.dispStock(s, p) + pend;
+      const need = Math.floor(sim.target(s, p) - have);
+      if (need <= 0) continue;
+      const avg = sim.avgSold(s, p);
+      const dem = Math.max(1, avg == null ? sim.dispCap(s, p) * .5 : avg + sim.avgDry(s, p));
+      L.push({ p, have, need, want: need, dem, unit: sim.unitCost(s, p), q: 0 });
+    }
+    /* Divide o espaço do depósito e o dinheiro: cada lote de 5 vai para o produto que acabaria
+       primeiro (menos dias de estoque), para nenhum produto ficar sem pedido por estar no fim da lista. */
+    let lack = '';
+    for (;;) {
+      let best = null, bd = Infinity;
+      for (const o of L) if (o.q < o.need) { const d = (o.have + o.q) / o.dem; if (d < bd) { bd = d; best = o; } }
+      if (!best) break;
+      const step = Math.min(5, best.need - best.q, free, Math.floor(budget / best.unit));
+      if (step <= 0) { lack = lack || (free <= 0 ? 'room' : 'cash'); best.need = best.q; continue; }
+      best.q += step; free -= step; budget -= step * best.unit;
+    }
+    let spent = 0;
+    for (const o of L) {
+      if (o.q <= 0) continue;
+      const before = S.cash;
+      if (!sim.order(s, o.p, o.q, false, true)) spent += before - S.cash;
     }
     if (spent > 0) emit(`Gerente de ${s.name} pediu ${U.money(spent)} em mercadorias para amanhã.`, 'note');
+    // produtos que ficaram com menos de um dia de estoque porque não coube ou faltou dinheiro
+    const low = L.filter(o => o.q < o.want && (o.have + o.q) / o.dem < 1);
+    s.short = low.length ? { day, why: lack || 'room', items: low.map(o => [o.p, o.want - o.q]) } : null;
+    if (low.length) {
+      const names = low.map(o => DZ.PRODUCTS[o.p].n), list = names.length > 1 ? names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1] : names[0];
+      if (s.short.why === 'cash') emit(`Gerente de ${s.name} não conseguiu pedir tudo: faltou dinheiro no caixa. ${list} ${names.length > 1 ? 'podem' : 'pode'} acabar amanhã.`, 'bad');
+      else emit(`Gerente de ${s.name}: o depósito não comporta tudo, então ele dividiu o espaço entre os produtos. ${list} ${names.length > 1 ? 'podem' : 'pode'} acabar amanhã.`, 'info');
+    }
     const adv = sim.advice(s), seen = s.advSeen || [];
     const fresh = adv.filter(a => !seen.includes(a.id));
     if (fresh.length) emit(`Gerente de ${s.name} sugere: ${fresh[0].t.charAt(0).toLowerCase() + fresh[0].t.slice(1)}${fresh.length > 1 ? ` (e mais ${fresh.length - 1})` : ''}. Veja na aba Loja.`, 'info');
@@ -889,7 +917,10 @@ sim.onDay = () => {
     for (const m of s.mkt) { const c = DZ.MKT[m.k].cost; S.cash -= c; S.day.mkt += c; }
     const absent = [];
     for (const e of s.staff) { e.absent = e.trait !== 'pontual' && Math.random() < .04; if (e.absent) absent.push(e.name); }
-    if (absent.length) emit(`${absent.length > 1 ? absent.slice(0, -1).join(', ') + ' e ' + absent[absent.length - 1] + ' faltaram' : absent[0] + ' faltou'} hoje em ${s.name}.`, 'bad');
+    if (absent.length) {
+      const mgrOut = s.staff.some(e => e.role === 'gerente' && e.absent) && !s.staff.some(e => e.role === 'gerente' && !e.absent);
+      emit(`${absent.length > 1 ? absent.slice(0, -1).join(', ') + ' e ' + absent[absent.length - 1] + ' faltaram' : absent[0] + ' faltou'} hoje em ${s.name}.${mgrOut ? ' Sem o gerente, ninguém faz o pedido de estoque esta noite.' : ''}`, 'bad');
+    }
   }
   if (S.cash < 0) { const i = -S.cash * .01; S.cash -= i; S.day.other += i; emit('Saldo negativo: o banco cobrou juros de cheque especial.', 'bad'); }
   const se = DZ.season(S.t);
@@ -1072,7 +1103,7 @@ sim.sell = (s, it) => {
   sim.dirty(s);
 };
 sim.assignProd = (s, it, p) => {
-  if (it.prod === p) return;
+  if (it.prod === p || (p && !DZ.BIZ[s.biz].prods[p])) return;
   if (it.prod && it.stock) s.storage[it.prod] = (s.storage[it.prod] || 0) + it.stock;
   it.stock = 0; it.prod = p;
   sim.dirty(s);

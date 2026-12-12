@@ -413,6 +413,17 @@ UI.adviceCard = s => {
   return `<section class="card advice"><div class="row"><h3>Sugestões do gerente</h3><small class="mute">${esc(mgr.name)}</small></div>
     ${items ? `<ul class="advlist">${items}</ul>` : `<p class="small mute">${days ? 'Nada a sugerir agora: a loja está bem equipada para o movimento que tem.' : 'O gerente precisa de um dia completo de vendas para analisar a loja.'}</p>`}</section>`;
 };
+UI.shortLine = s => {
+  const sh = s.short;
+  if (!sh || U.day(S().t) - sh.day > 1 || !s.staff.some(e => e.role === 'gerente')) return '';
+  const off = sim.offered(s);
+  const dead = Object.keys(s.storage).reduce((n, p) => n + (off.has(p) ? 0 : s.storage[p] || 0), 0);
+  const parts = sh.items.map(([p, q]) => `${esc(DZ.PRODUCTS[p].n)} (faltaram ${q} un.)`);
+  const list = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' e ' + parts[parts.length - 1] : parts[0];
+  return `<p class="small warnline">${sh.why === 'cash'
+    ? `No último pedido faltou dinheiro: ficaram de fora ${list}.`
+    : `No último pedido não coube tudo no depósito, e o gerente dividiu o espaço entre os produtos: ficaram de fora ${list}.${dead ? ` Produtos sem expositor ocupam ${dead} un. do depósito.` : ''} Um ponto maior ou menos tipos de produto resolvem.`}</p>`;
+};
 UI.mgrLine = (s, p) => {
   const avg = sim.avgSold(s, p), dry = sim.avgDry(s, p), t = sim.target(s, p);
   const why = avg == null ? 'Ainda sem vendas para analisar: enche o expositor e guarda uma reserva.'
@@ -523,7 +534,7 @@ P.estoque = s => {
     const promo = st.event && st.event.id === 'promo' && st.event.prod === p;
     return `<article class="prod ${has ? '' : 'off'}">
       <header><i style="background:${pr.col}"></i><b>${esc(pr.n)}</b>${promo ? '<span class="tag hot">Promoção −30%</span>' : ''}</header>
-      ${has ? `<div class="nums"><span>Expositor <b>${sim.dispStock(s, p)}/${sim.dispCap(s, p)}</b></span><span>Depósito <b>${s.storage[p] || 0}</b></span>${pend[p] ? `<span>Chegando <b>${pend[p]}</b></span>` : ''}</div>` : `<p class="small mute">Fora dos expositores. Instale ${esc(need)} ou troque o produto de um expositor na aba Montar.</p>`}
+      ${has ? `<div class="nums"><span>Expositor <b>${sim.dispStock(s, p)}/${sim.dispCap(s, p)}</b></span><span>Depósito <b>${s.storage[p] || 0}</b></span>${pend[p] ? `<span>Chegando <b>${pend[p]}</b></span>` : ''}</div>` : `<p class="small mute">Fora dos expositores. Instale ${esc(need)} ou troque o produto de um expositor na aba Montar.${s.storage[p] ? ` Há <b>${s.storage[p]} un.</b> paradas no depósito, ocupando espaço.` : ''}</p>`}
       <div class="row2">
         <label class="field">Preço de venda<input id="pr-${p}" type="number" inputmode="decimal" min="0.5" step="0.5" value="${price}" data-c="price" data-p="${p}"></label>
         <div class="small pinfo">Custo ${M(unit)} · margem ${margin}%<br>Preço justo aqui: ${M(fair)}</div>
@@ -538,6 +549,7 @@ P.estoque = s => {
   return `
   <section class="card"><div class="row"><h3>Depósito</h3><b>${used} / ${cap} un.</b></div>${meter(used, cap, used > cap * .9 ? 'bad' : 'gold')}
     <p class="small">${rep ? 'Seu repositor leva o estoque do depósito para os expositores.' : 'Sem repositor: você precisa repor os expositores.'} ${mgr ? 'O gerente calcula quanto manter de cada produto pelas vendas dos últimos dias e faz os pedidos sozinho às 21h.' : 'Um gerente calcula o estoque pelas vendas e faz os pedidos sozinho.'}</p>
+    ${UI.shortLine(s)}
     ${rep ? '' : '<div class="btns"><button class="btn small primary" data-a="restock">Repor expositores (−4 energia)</button></div>'}
   </section>
   <p class="small mute pad">Clientes acima do preço justo compram menos; abaixo dele saem mais felizes.</p>
