@@ -49,6 +49,10 @@ a cada 30 s e ao fechar a aba).
   de um dia típico da estação (com a reputação média dos últimos dias, os preços e a equipe
   de agora) e marca as horas que não pagam a equipe. O jogo sugere o melhor horário e o
   aplica com um toque.
+- **Resumo do dia** (aba Resumo): lucro de cada loja no fim do dia, da mais lucrativa para a
+  menos, com vendas, margem, clientes e ocorrências (faltas, produtos que acabaram, desistências
+  na fila). Cada loja abre as próprias contas (com o aluguel dividido pelos 7 dias da semana) e o
+  total fecha com o resultado do caixa. Guarda os últimos 14 dias.
 - **Vida do jogador**: energia, bicos para juntar dinheiro, dormir, moradias melhores.
 - **Finanças**: DRE do dia, gráfico de lucro, empréstimos, juros, aluguel e impostos semanais,
   compra de imóveis.

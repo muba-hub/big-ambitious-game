@@ -9,7 +9,7 @@ const SPEEDS = [0, 1.5, 4.5, 12];
 UI.SPEEDS = SPEEDS;
 
 const STORE_TABS = [['loja', 'Loja'], ['montar', 'Montar'], ['estoque', 'Estoque'], ['equipe', 'Equipe'], ['marketing', 'Marketing']];
-const CITY_TABS = [['voce', 'Você'], ['imoveis', 'Imóveis'], ['financas', 'Finanças'], ['metas', 'Metas']];
+const CITY_TABS = [['voce', 'Você'], ['imoveis', 'Imóveis'], ['resumo', 'Resumo'], ['financas', 'Finanças'], ['metas', 'Metas']];
 const cur = () => S().view === 'store' ? DZ.store(S().sel) : null;
 const pct = (v, max) => U.clamp(v / max * 100, 0, 100).toFixed(1) + '%';
 const meter = (v, max, cls) => `<div class="meter ${cls || ''}"><i style="width:${pct(v, max)}"></i></div>`;
@@ -44,6 +44,7 @@ UI.showToast = (items, opt) => {
     ? `<p>${esc(items[0].msg)}</p>${x}`
     : `<div class="th"><b>${esc(opt.title)}</b>${x}</div><ul>${items.map(i => `<li class="k-${i.kind}">${esc(i.msg)}</li>`).join('')}</ul>`
       + (opt.log ? '<button class="tlink" data-a="openLog">Abrir central de avisos</button>' : '');
+  if (items.some(i => /^Dia \d+ fechou/.test(i.msg))) el.insertAdjacentHTML('beforeend', '<button class="tlink" data-a="openResumo">Ver resumo do dia</button>');
   el._exp = opt.sticky ? Infinity : performance.now() + (opt.ms || 4500);
   box.prepend(el);
   // até 4 cartões: sai primeiro o mais antigo que não é fixo (tudo continua na central)
@@ -374,6 +375,81 @@ P.financas = () => {
   <section class="card"><h3>Contas da semana</h3><p class="small">Cobradas na segunda-feira (em ${toMon} ${toMon === 1 ? 'dia' : 'dias'}): aluguéis ${M(rent)}, moradia ${M(DZ.home().rent)}, juros ${M(st.debt * .012)} e 10% de imposto sobre o lucro da semana (${M(Math.max(0, st.week.profit) * .1)} até ontem).</p></section>`;
 };
 
+/* ---------------- resumo do dia: lucro de cada loja e do grupo ---------------- */
+const plural = (n, a, b) => n === 1 ? a : b;
+const andList = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1] : a[0] || '';
+P.resumo = () => {
+  const st = S(), pages = (st.sums || []).concat([sim.daySummary(true)]);
+  let i = UI.sumIdx == null ? pages.length - 2 : UI.sumIdx;
+  if (i < 0) i = pages.length - 1;
+  i = U.clamp(i, 0, pages.length - 1);
+  const r = pages[i], prev = i > 0 ? pages[i - 1] : null;
+  const sumOf = (p, k) => p.stores.reduce((n, o) => n + o[k], 0);
+  const tot = { profit: sumOf(r, 'profit'), rev: sumOf(r, 'rev'), cust: sumOf(r, 'cust') };
+  const nav = `<div class="row sumnav">
+      <button class="btn small" data-a="sumNav" data-v="${i - 1}" ${i === 0 ? 'disabled' : ''} aria-label="Dia anterior">◀</button>
+      <div class="sumday"><b>${r.live ? 'Hoje até agora' : `Dia ${r.d}`}</b><small>${U.DAYS[(r.d - 1) % 7]}${r.live ? ` · dia ${r.d}, ${U.clock(st.t)}` : i === pages.length - 2 ? ' · ontem' : ''}</small></div>
+      <button class="btn small" data-a="sumNav" data-v="${i + 1}" ${i === pages.length - 1 ? 'disabled' : ''} aria-label="Próximo dia">▶</button></div>`;
+  if (!r.stores.length) return `${nav}<section class="card"><p class="small">Nenhuma loja neste dia. Quando você tiver lojas, aqui aparece o lucro de cada uma no fim do dia.</p></section>`;
+  let cmp = '';
+  if (prev && prev.stores.length) {
+    const dv = tot.profit - sumOf(prev, 'profit');
+    cmp = `<small>${dv >= 0 ? '▲' : '▼'} ${M(Math.abs(dv))} vs dia ${prev.d}</small>`;
+  }
+  const rows = r.stores.slice().sort((a, b) => b.profit - a.profit);
+  const maxAbs = Math.max(1, ...rows.map(o => Math.abs(o.profit)));
+  const open = UI.sumOpen || (UI.sumOpen = new Set());
+  const list = rows.map(o => {
+    const B = DZ.BIZ[o.biz], dn = DZ.dist(o.dist).n, mg = o.rev > 0 ? Math.round(o.profit / o.rev * 100) : null;
+    const flags = [];
+    if (!o.active) flags.push(['mute', 'Ainda não abriu']);
+    if (o.absent.length) flags.push(['bad', `${andList(o.absent)} ${plural(o.absent.length, 'faltou', 'faltaram')}`]);
+    for (const [n, q] of o.outs) flags.push(['bad', `Faltou ${n} para ${q} clientes`]);
+    if (o.aband >= 3) flags.push(['bad', `${o.aband} desistiram na fila`]);
+    if (o.noSeat >= 3) flags.push(['', `${o.noSeat} ficaram sem lugar para sentar`]);
+    for (const k of Object.keys(o.ox)) if (k === 'Multa da fiscalização') flags.push(['bad', 'Multa da fiscalização']);
+    const isOpen = open.has(o.id);
+    const det = isOpen ? `<ul class="list tight sumdet">
+        ${[['Vendas', o.rev], ['Mercadoria vendida', -o.cogs], ['Salários', -o.wages], [o.rent ? 'Aluguel do dia (1/7 da semana)' : 'Aluguel (imóvel próprio)', -o.rent], ['Marketing', -o.mkt]]
+          .concat(Object.entries(o.ox).map(([k, v]) => [k, -v])).filter(([n, v], j) => j < 4 || v !== 0)
+          .map(([n, v]) => `<li class="li"><span>${n}</span><b class="${v < 0 ? 'neg' : ''}">${M(v)}</b></li>`).join('')}
+        <li class="li"><b>Lucro</b><b class="${o.profit < 0 ? 'neg' : 'pos'}">${M(o.profit)}</b></li></ul>
+        <p class="small">${U.num(o.cust)} clientes, ${U.num(o.served)} compraram${o.sat != null ? ` · satisfação média ${Math.round(o.sat)}%` : ''} · ${U.stars(o.rep)}</p>
+        ${DZ.store(o.id) ? `<div class="btns"><button class="btn small" data-a="store" data-id="${o.id}">Abrir a loja</button></div>` : ''}` : '';
+    return `<li class="sumrow${isOpen ? ' on' : ''}">
+      <button class="sumhead" data-a="sumOpen" data-id="${o.id}" aria-expanded="${isOpen}">
+        <span class="sn"><b>${esc(o.n)}</b><small>${esc(B.n)} · ${esc(dn)} · ${U.num(o.cust)} clientes</small></span>
+        <span class="sv"><b class="${o.profit < 0 ? 'neg' : 'pos'}">${M(o.profit)}</b><small>${mg != null ? `margem ${String(mg).replace('-', '−')}%` : 'sem vendas'}</small></span>
+      </button>
+      <div class="sbar"><i class="${o.profit < 0 ? 'neg' : 'pos'}" style="width:${(Math.abs(o.profit) / maxAbs * 100).toFixed(1)}%"></i></div>
+      ${flags.length ? `<p class="sflags">${flags.map(([k, x]) => `<span class="tag ${k}">${esc(x)}</span>`).join('')}</p>` : ''}
+      ${det}</li>`;
+  }).join('');
+  // do lucro das lojas ao resultado do caixa
+  const rentShare = sumOf(r, 'rent'), recon = [['Lucro das lojas', tot.profit]];
+  if (r.gig) recon.push(['Bicos', r.gig]);
+  for (const [k, v] of Object.entries(r.gx)) recon.push([k, -v]);
+  const rd = rentShare - r.rentPaid;
+  if (Math.abs(rd) >= .5) recon.push([r.rentPaid ? 'Aluguéis pagos hoje, menos a parte do dia já contada nas lojas' : 'Aluguel do dia contado nas lojas, mas pago só na segunda', rd]);
+  const known = recon.reduce((n, [, v]) => n + v, 0), rest = r.cash - known;
+  if (Math.abs(rest) >= 1) recon.push(['Outros', rest]);
+  const best = rows.filter(o => o.active), loss = best.filter(o => o.profit < 0);
+  return `${nav}
+  <div class="stats3 big">
+    <div class="stat"><span>Lucro das lojas</span><b class="${tot.profit < 0 ? 'neg' : 'pos'}">${U.short(tot.profit)}</b>${cmp}</div>
+    <div class="stat"><span>Vendas</span><b>${U.short(tot.rev)}</b><small>margem ${String(tot.rev > 0 ? Math.round(tot.profit / tot.rev * 100) : 0).replace('-', '−')}%</small></div>
+    <div class="stat"><span>Clientes</span><b>${U.num(tot.cust)}</b><small>${r.stores.length} ${plural(r.stores.length, 'loja', 'lojas')}</small></div>
+  </div>
+  <section class="card"><h3>Por loja</h3>
+    <p class="small mute">Da mais lucrativa para a menos. Toque numa loja para ver as contas dela.${loss.length ? ` <b class="neg">${loss.length} ${plural(loss.length, 'loja fechou', 'lojas fecharam')} no prejuízo.</b>` : ''}</p>
+    <ul class="list sumlist">${list}</ul>
+  </section>
+  <section class="card"><div class="row"><h3>Resultado no caixa</h3><b class="${r.cash < 0 ? 'neg' : 'pos'}">${M(r.cash)}</b></div>
+    <ul class="list tight">${recon.map(([n, v], j) => `<li class="li"><span>${j ? n : `<b>${n}</b>`}</span><b class="${v < 0 ? 'neg' : ''}">${M(v)}</b></li>`).join('')}</ul>
+    <p class="small mute">Nas lojas, o aluguel aparece dividido pelos 7 dias da semana, para dar para comparar um dia com o outro. No caixa, ele sai de uma vez na segunda-feira, junto com a moradia, os juros e os impostos.</p>
+  </section>
+  <p class="small mute">O jogo guarda o resumo dos últimos 14 dias.</p>`;
+};
 P.metas = () => {
   const st = S();
   const next = DZ.GOALS.find(g => !st.goals[g.id]);
@@ -717,6 +793,9 @@ UI.clickCity = did => {
 
 const A = {
   tab: d => { S().tab = d.t; UI.render(true); $('pane').scrollTop = 0; },
+  sumNav: d => { UI.sumIdx = +d.v; UI.render(true); },
+  sumOpen: d => { const o = UI.sumOpen || (UI.sumOpen = new Set()), id = +d.id; if (o.has(id)) o.delete(id); else o.add(id); UI.render(true); },
+  openResumo: () => { const st = S(); UI.sumIdx = null; st.tab = 'resumo'; UI.render(true); $('pane').scrollTop = 0; },
   city: () => UI.go('city'),
   store: d => UI.go('store', +d.id),
   newbiz: () => { UI.go('city'); S().tab = 'imoveis'; UI.render(true); },

@@ -5,6 +5,9 @@ const sim = DZ.sim = {};
 const DIRS = [[0, 1], [-1, 0], [1, 0], [0, -1]];
 const st = () => DZ.S;
 const emit = (msg, kind) => { if (DZ.emit) DZ.emit(msg, kind || 'info'); };
+/* despesas "outras" com nome, para o resumo do dia: da loja (sx) ou do grupo (gx) */
+const sx = (s, k, v) => { const t = s.today; t.other = (t.other || 0) + v; t.ox = t.ox || {}; t.ox[k] = (t.ox[k] || 0) + v; };
+const gx = (k, v) => { const d = st().day; d.gx = d.gx || {}; d.gx[k] = (d.gx[k] || 0) + v; };
 const EQ = id => DZ.EQUIP[id];
 
 /* ---------------- grade e caminhos ---------------- */
@@ -782,7 +785,7 @@ sim.player = dt => {
   }
   if (S.energy <= 0 && !(P.busy && P.busy.kind === 'sleep')) {
     S.energy = 0;
-    S.cash -= 400; S.day.other += 400;
+    S.cash -= 400; S.day.other += 400; gx('Conta do hospital', 400);
     P.reg = null;
     P.busy = { kind: 'sleep', until: S.t + 600, start: S.t, label: 'Desmaiado de cansaço' };
     emit('Você desmaiou de cansaço! Conta do hospital: US$ 400. Durma antes de zerar a energia.', 'bad');
@@ -1064,10 +1067,33 @@ sim.hourly = () => {
   }
   if (!S.won && S.peak >= 1000000) { S.won = true; if (DZ.onWin) DZ.onWin(); }
 };
+/* Resumo do dia: lucro de cada loja (com o aluguel dividido pelos 7 dias da semana) e o que
+   aconteceu fora das lojas, para fechar com o resultado do caixa. live = o dia de hoje até agora. */
+sim.daySummary = live => {
+  const S = st(), d = S.day, day = live ? U.day(S.t) : U.day(S.t) - 1;
+  const stores = S.stores.map(s => {
+    const t = s.today, rent = s.owned ? 0 : s.rent / 7, mkt = t.mkt || 0, other = t.other || 0;
+    const outs = Object.entries(t.out || {}).filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p, n]) => [DZ.PRODUCTS[p].n, n]);
+    return { id: s.id, n: s.name, biz: s.biz, dist: s.district, active: !!s.active, cust: t.cust, served: t.served, rev: t.rev, cogs: t.cogs, wages: t.wages,
+      rent, mkt, other, ox: Object.assign({}, t.ox || {}), profit: t.rev - t.cogs - t.wages - rent - mkt - other,
+      sat: t.satN ? t.satSum / t.satN : null, rep: s.rep, aband: t.aband || 0, lost: t.lost || 0, noSeat: t.noSeat || 0,
+      absent: s.staff.filter(e => e.absent).map(e => e.name), outs };
+  });
+  return { d: day, live: !!live, stores, gig: d.gig, rentPaid: d.rent, gx: Object.assign({}, d.gx || {}),
+    cash: d.rev + d.gig - d.cogs - d.wages - d.rent - d.mkt - d.other };
+};
 sim.onDay = () => {
   const S = st(), d = S.day;
   const profit = d.rev + d.gig - d.cogs - d.wages - d.rent - d.mkt - d.other;
-  if (S.stores.length) emit(`Dia ${U.day(S.t) - 1} fechou com ${profit >= 0 ? 'lucro' : 'prejuízo'} de ${U.money(Math.abs(profit))} e ${U.num(d.cust)} clientes.`, profit >= 0 ? 'note' : 'info');
+  const sum = sim.daySummary(false);
+  S.sums = S.sums || [];
+  S.sums.push(sum);
+  if (S.sums.length > 14) S.sums.shift();
+  if (S.stores.length) {
+    const open = sum.stores.filter(o => o.active).sort((a, b) => b.profit - a.profit);
+    const rank = open.length > 1 ? ` Melhor loja: ${open[0].n} (${U.money(open[0].profit)}); pior: ${open[open.length - 1].n} (${U.money(open[open.length - 1].profit)}).` : '';
+    emit(`Dia ${sum.d} fechou com ${profit >= 0 ? 'lucro' : 'prejuízo'} de ${U.money(Math.abs(profit))} e ${U.num(d.cust)} clientes.${rank}`, profit >= 0 ? 'note' : 'info');
+  }
   S.history.push({ d: U.day(S.t) - 1, rev: d.rev, profit, worth: Math.round(DZ.worth()) });
   if (S.history.length > 60) S.history.shift();
   S.stats.bestDay = Math.max(S.stats.bestDay, profit);
@@ -1086,7 +1112,7 @@ sim.onDay = () => {
     if (s.staff.some(e => e.role === 'limpeza')) s.clean = Math.min(100, s.clean + 40);
     for (const m of s.mkt) m.days--;
     s.mkt = s.mkt.filter(m => m.days > 0);
-    for (const m of s.mkt) { const c = DZ.MKT[m.k].cost; S.cash -= c; S.day.mkt += c; }
+    for (const m of s.mkt) { const c = DZ.MKT[m.k].cost; S.cash -= c; S.day.mkt += c; s.today.mkt += c; }
     const absent = [];
     for (const e of s.staff) { e.absent = e.trait !== 'pontual' && Math.random() < .04; if (e.absent) absent.push(e.name); }
     if (absent.length) {
@@ -1096,7 +1122,7 @@ sim.onDay = () => {
       emit(`${absent.length > 1 ? absent.slice(0, -1).join(', ') + ' e ' + absent[absent.length - 1] + ' faltaram' : absent[0] + ' faltou'} hoje em ${s.name}.${g ? ` Sem o gerente, ninguém faz o pedido de estoque esta noite${where}.` : ''}`, 'bad');
     }
   }
-  if (S.cash < 0) { const i = -S.cash * .01; S.cash -= i; S.day.other += i; emit('Saldo negativo: o banco cobrou juros de cheque especial.', 'bad'); }
+  if (S.cash < 0) { const i = -S.cash * .01; S.cash -= i; S.day.other += i; gx('Juros do cheque especial', i); emit('Saldo negativo: o banco cobrou juros de cheque especial.', 'bad'); }
   const se = DZ.season(S.t);
   if (DZ.seasonDay(S.t) === 1) emit(`${se.n} em Nova York! ${DZ.SEASON_TIP[se.id]}`, 'info');
   S.weather = U.wpick(se.wx);
@@ -1115,6 +1141,7 @@ sim.onWeek = () => {
   S.cash -= rent + home + interest + tax;
   S.day.rent += rent;
   S.day.other += home + interest + tax;
+  gx('Moradia (semana)', home); if (interest) gx('Juros do empréstimo', interest); if (tax) gx('Impostos da semana', tax);
   S.week.profit = 0;
   sim.refreshListings(false);
   emit(`Contas da semana: aluguéis ${U.money(rent)}, moradia ${U.money(home)}, juros ${U.money(interest)}, impostos ${U.money(tax)}.`, 'info');
@@ -1155,7 +1182,7 @@ sim.fireEvent = ev => {
   if (ev.id === 'fiscal') {
     if (s.clean < 60) {
       const fine = 500 * (['P', 'M', 'G', 'X'].indexOf(s.size) + 1);
-      S.cash -= fine; S.day.other += fine; s.rep = Math.max(0, s.rep - 5);
+      S.cash -= fine; S.day.other += fine; sx(s, 'Multa da fiscalização', fine); s.rep = Math.max(0, s.rep - 5);
       emit(`A inspeção sanitária multou ${s.name} em ${U.money(fine)}: loja suja.`, 'bad');
     } else { s.rep = Math.min(100, s.rep + 4); emit(`${s.name} passou na inspeção com louvor. Reputação +4.`, 'good'); }
   } else if (ev.id === 'critico') {
@@ -1287,7 +1314,7 @@ sim.assignProd = (s, it, p) => {
 sim.repair = (s, it) => {
   const S = st(), c = Math.round(EQ(it.eq).p * .15);
   if (S.cash < c) return `O conserto custa ${U.money(c)}.`;
-  S.cash -= c; S.day.other += c; it.broken = false;
+  S.cash -= c; S.day.other += c; sx(s, 'Consertos', c); it.broken = false;
   return null;
 };
 sim.unitCost = (s, p) => {
@@ -1309,7 +1336,7 @@ sim.order = (s, p, q, express, silent) => {
   const cost = unit * q * (express ? 1.3 : 1);
   if (S.cash < cost) return `Faltam ${U.money(cost - S.cash)} para esse pedido.`;
   S.cash -= cost;
-  if (express) { sim.receive(s, p, q); S.day.other += cost - unit * q; }
+  if (express) { sim.receive(s, p, q); S.day.other += cost - unit * q; sx(s, 'Frete expresso', cost - unit * q); }
   else {
     const day0 = Math.floor(S.t / 1440) * 1440;
     const at = (S.t % 1440) < 360 ? day0 + 360 : day0 + 1440 + 360;
@@ -1334,7 +1361,7 @@ sim.fire = (s, id) => {
   const S = st(), e = s.staff.find(x => x.id === id);
   if (!e) return;
   const fee = e.wage * 8;
-  S.cash -= fee; S.day.other += fee;
+  S.cash -= fee; S.day.other += fee; sx(s, 'Taxa de demissão', fee);
   s.staff = s.staff.filter(x => x !== e);
   if (s._wk) delete s._wk[id];
   if (e.role === 'gerente') { for (const o of sim.mgrStores(s, e)) touch(o); sim.recover(); }
@@ -1346,7 +1373,7 @@ sim.campaign = (s, k, days) => {
   const ex = s.mkt.find(m => m.k === k);
   if (ex) { ex.days += days; return null; }
   if (S.cash < M.cost) return 'Dinheiro insuficiente.';
-  S.cash -= M.cost; S.day.mkt += M.cost;
+  S.cash -= M.cost; S.day.mkt += M.cost; s.today.mkt += M.cost;
   s.mkt.push({ k, days });
   return null;
 };
@@ -1374,7 +1401,7 @@ sim.moveHome = id => {
   const S = st(), H = DZ.HOMES.find(x => x.id === id);
   if (lvl() < H.lvl) return `Libera no nível ${H.lvl}.`;
   if (S.cash < H.rent) return `A primeira semana custa ${U.money(H.rent)}.`;
-  S.cash -= H.rent; S.day.other += H.rent;
+  S.cash -= H.rent; S.day.other += H.rent; gx('Nova moradia (1ª semana)', H.rent);
   S.player.home = id;
   S.energy = Math.min(S.energy, H.maxE);
   return null;

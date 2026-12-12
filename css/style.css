@@ -400,3 +400,28 @@ button { font: inherit; color: inherit; }
   .toast, .meter i, .track i, .badge.bad { animation: none; transition: none; }
   .energy .meter.low i { animation: none; }
 }
+
+/* resumo do dia */
+.sumnav { margin: 0 0 12px; }
+.sumnav .btn { min-width: 48px; }
+.sumday { text-align: center; }
+.sumday b { display: block; font-size: 18px; }
+.sumday small { color: var(--mute); font-size: 13px; }
+.sumlist .sumrow { list-style: none; padding: 10px 0; border-top: 1px solid var(--line); }
+.sumlist .sumrow:first-child { border-top: 0; }
+.sumhead { all: unset; box-sizing: border-box; width: 100%; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; cursor: pointer; border-radius: 8px; }
+.sumhead:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.sumhead .sn { min-width: 0; }
+.sumhead .sn b { display: block; overflow-wrap: anywhere; }
+.sumhead .sn b::after { content: ' ▸'; color: var(--mute); font-size: 12px; }
+.sumrow.on .sumhead .sn b::after { content: ' ▾'; }
+.sumhead small { display: block; color: var(--mute); font-size: 13px; }
+.sumhead .sv { text-align: right; white-space: nowrap; }
+.sumhead .sv b { font-size: 17px; }
+.sbar { height: 6px; margin-top: 6px; border-radius: 3px; background: light-dark(#f1ece6, #2f2b33); overflow: hidden; }
+.sbar i { display: block; height: 100%; border-radius: 3px; background: var(--pos); }
+.sbar i.neg { background: var(--neg); }
+.sflags { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0 0; }
+.sflags .tag { margin: 0; font-weight: 700; }
+.sflags .tag.bad { background: light-dark(#fbe3e1, #4a2a2a); color: light-dark(#9c2420, #ffb3ac); }
+.sumdet { margin-top: 8px; padding: 4px 10px; border-radius: 10px; background: light-dark(#faf7f3, #2a262e); }

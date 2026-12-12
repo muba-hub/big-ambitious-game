@@ -50,9 +50,9 @@ U.stars = rep => {
   return '★'.repeat(n) + '☆'.repeat(5 - n);
 };
 
-DZ.blankDay = () => ({ rev: 0, cogs: 0, wages: 0, rent: 0, mkt: 0, other: 0, gig: 0, cust: 0, lost: 0 });
+DZ.blankDay = () => ({ rev: 0, cogs: 0, wages: 0, rent: 0, mkt: 0, other: 0, gig: 0, cust: 0, lost: 0, gx: {} });
 DZ.blankToday = () => ({ rev: 0, cogs: 0, wages: 0, cust: 0, served: 0, lost: 0, satSum: 0, satN: 0,
-  sold: {}, out: {}, dry: {}, aband: 0, noSeat: 0, waitSum: 0, waitN: 0, cleanSum: 0, cleanN: 0, repSum: 0, repN: 0 });
+  sold: {}, out: {}, dry: {}, aband: 0, noSeat: 0, waitSum: 0, waitN: 0, cleanSum: 0, cleanN: 0, repSum: 0, repN: 0, mkt: 0, other: 0, ox: {} });
 
 DZ.newGame = () => {
   const S = {
