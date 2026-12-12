@@ -1,0 +1,678 @@
+/* Interface: barra superior, abas, painéis, diálogos e avisos */
+(() => {
+const DZ = window.DZ, U = DZ.U, sim = DZ.sim;
+const UI = DZ.UI = { place: null, hover: null, selItem: null, pressing: false, modalOpen: false, qty: {}, last: 0 };
+const $ = id => document.getElementById(id);
+const S = () => DZ.S;
+const M = U.money, esc = U.esc;
+const SPEEDS = [0, 1.5, 4.5, 12];
+UI.SPEEDS = SPEEDS;
+
+const STORE_TABS = [['loja', 'Loja'], ['montar', 'Montar'], ['estoque', 'Estoque'], ['equipe', 'Equipe'], ['marketing', 'Marketing']];
+const CITY_TABS = [['voce', 'Você'], ['imoveis', 'Imóveis'], ['financas', 'Finanças'], ['metas', 'Metas']];
+const cur = () => S().view === 'store' ? DZ.store(S().sel) : null;
+const pct = (v, max) => U.clamp(v / max * 100, 0, 100).toFixed(1) + '%';
+const meter = (v, max, cls) => `<div class="meter ${cls || ''}"><i style="width:${pct(v, max)}"></i></div>`;
+const x2 = v => '×' + v.toFixed(2).replace('.', ',');
+const chart = (vals, labels, tips) => {
+  const mp = Math.max(0, ...vals), mn = Math.max(0, ...vals.map(v => -v));
+  const zr = mn ? mp / (mp + mn) * 100 : 100;
+  return `<div class="chart">${vals.map((v, i) => `<div class="col" title="${esc(tips[i])}"><div class="area"><div class="up" style="height:${zr}%"><i style="height:${v > 0 ? v / mp * 100 : 0}%"></i></div><div class="dn" style="height:${100 - zr}%"><i style="height:${v < 0 ? -v / mn * 100 : 0}%"></i></div></div><small>${labels[i]}</small></div>`).join('')}</div>`;
+};
+
+/* ---------------- avisos ---------------- */
+UI.toast = (msg, kind) => {
+  const box = $('toasts');
+  if (!box || !msg) return;
+  const el = document.createElement('div');
+  el.className = 'toast ' + (kind || 'info');
+  el.textContent = msg;
+  box.prepend(el);
+  while (box.children.length > 3) box.lastChild.remove();
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, kind === 'bad' || kind === 'level' ? 6500 : 4500);
+};
+DZ.emit = (msg, kind) => {
+  if (!msg) return;
+  UI.toast(msg, kind);
+  const st = S();
+  st.log = st.log || [];
+  st.log.unshift({ t: Math.floor(st.t), msg, kind });
+  if (st.log.length > 40) st.log.length = 40;
+  if (kind === 'goal' || kind === 'level') UI.render(true);
+};
+
+/* ---------------- diálogo ---------------- */
+UI.modal = html => {
+  $('dlg-body').innerHTML = html;
+  $('modal').classList.remove('hidden');
+  UI.modalOpen = true;
+  const f = $('dlg-body').querySelector('input,button.primary,button');
+  if (f) setTimeout(() => f.focus(), 30);
+};
+UI.close = () => { $('modal').classList.add('hidden'); UI.modalOpen = false; UI.render(true); };
+
+/* ---------------- barra superior ---------------- */
+UI.top = () => {
+  const st = S(), H = DZ.home();
+  $('clk-time').textContent = U.clock(st.t);
+  $('clk-day').textContent = `Dia ${U.day(st.t)} · ${U.DAYS[U.wd(st.t)]}`;
+  $('wx').textContent = DZ.WEATHER[st.weather].n;
+  const c = $('cash');
+  c.textContent = U.short(st.cash);
+  c.classList.toggle('neg', st.cash < 0);
+  const e = $('energy-bar');
+  e.style.width = pct(st.energy, H.maxE);
+  e.parentElement.classList.toggle('low', st.energy < 25);
+  $('energy-num').textContent = Math.round(st.energy);
+  $('worth').textContent = U.short(DZ.worth());
+  $('lvl').textContent = DZ.level().name;
+  const sp = st.player.busy && st.speed > 0 ? -1 : st.speed;
+  document.querySelectorAll('#speed button').forEach(b => b.classList.toggle('on', +b.dataset.s === sp || (sp === -1 && b.dataset.s === 'busy')));
+};
+UI.ticker = () => {
+  const st = S(), ev = st.event;
+  const w = DZ.WEATHER[st.weather].n;
+  $('ticker').innerHTML = `<b>${esc(w)}</b>` + (ev ? ` · <b>${esc(ev.t)}</b> ${esc(ev.d)}` : ' · Dia tranquilo em Porto Celeste.');
+};
+
+/* ---------------- abas e chips ---------------- */
+UI.chips = () => {
+  const st = S();
+  const html = `<button class="chip ${st.view === 'city' ? 'on' : ''}" data-a="city">Cidade</button>` +
+    st.stores.map(s => `<button class="chip ${st.view === 'store' && st.sel === s.id ? 'on' : ''}" data-a="store" data-id="${s.id}"><i style="background:${DZ.BIZ[s.biz].awn}"></i>${esc(s.name)}</button>`).join('') +
+    `<button class="chip add" data-a="newbiz">+ Novo negócio</button>`;
+  if (html !== UI._chips) { $('views').innerHTML = html; UI._chips = html; }
+};
+UI.tabsHtml = () => {
+  const st = S();
+  const list = st.view === 'store' ? STORE_TABS : CITY_TABS;
+  const extra = st.view === 'store' ? CITY_TABS : [];
+  return list.map(([k, n]) => `<button class="tab ${st.tab === k ? 'on' : ''}" data-a="tab" data-t="${k}">${n}</button>`).join('') +
+    (extra.length ? '<span class="sep"></span>' + extra.map(([k, n]) => `<button class="tab alt ${st.tab === k ? 'on' : ''}" data-a="tab" data-t="${k}">${n}</button>`).join('') : '');
+};
+UI.render = force => {
+  const st = S();
+  const pane = $('pane');
+  if (!pane) return;
+  if (!force && (UI.pressing || UI.modalOpen)) return;
+  const ae = document.activeElement;
+  if (!force && ae && pane.contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) return;
+  const s = cur();
+  const ok = s ? STORE_TABS.concat(CITY_TABS) : CITY_TABS;
+  if (!ok.some(([k]) => k === st.tab)) st.tab = s ? 'loja' : 'voce';
+  const tabs = UI.tabsHtml();
+  if (tabs !== UI._tabs) { $('tabs').innerHTML = tabs; UI._tabs = tabs; }
+  const html = (P[st.tab] || P.voce)(s);
+  if (html !== UI._pane) {
+    const top = pane.scrollTop;
+    pane.innerHTML = html;
+    pane.scrollTop = top;
+    UI._pane = html;
+  }
+  UI.chips();
+};
+
+/* ---------------- dicas sobre o palco ---------------- */
+UI.hint = () => {
+  const st = S(), s = cur(), P2 = st.player;
+  let h = '';
+  if (UI.place) {
+    const e = DZ.EQUIP[UI.place.eq];
+    h = `<div class="pill dark">${UI.place.move ? 'Movendo' : 'Posicionando'}: ${esc(e.n)}${UI.place.move ? '' : ' · ' + M(e.p)}</div><button class="btn small" data-a="cancelPlace">Cancelar</button>`;
+  } else if (s) {
+    const open = sim.isOpen(s, st.t);
+    const n = (s._ag || []).length;
+    const tags = [`<div class="pill ${open ? 'ok' : 'dark'}">${open ? 'Aberta' : s.active ? 'Fechada' : 'Em montagem'} · ${n} ${n === 1 ? 'cliente' : 'clientes'}</div>`, `<div class="pill">${U.stars(s.rep)}</div>`];
+    const empty = s.items.some(i => i.prod && i.stock < DZ.EQUIP[i.eq].cap * .25 && (s.storage[i.prod] || 0) > 0);
+    const btn = [];
+    if (empty && !s.staff.some(e => e.role === 'repositor')) btn.push('<button class="btn small" data-a="restock">Repor expositores</button>');
+    if (s.clean < 55) btn.push('<button class="btn small" data-a="clean">Limpar loja</button>');
+    const regs = sim.registers(s);
+    if (open && regs.length && !regs.some(r => r._staff) && !P2.busy && P2.reg !== s.id) btn.push('<button class="btn small hot" data-a="work">Assumir o caixa</button>');
+    if (!s.active && s.items.length) btn.push('<button class="btn small hot" data-a="toggleActive">Abrir as portas</button>');
+    h = tags.join('') + btn.join('');
+  } else {
+    h = `<div class="pill dark">Porto Celeste · toque num bairro para ver pontos à venda</div>`;
+  }
+  if (h !== UI._hint) { $('hint').innerHTML = h; UI._hint = h; }
+  const b = P2.busy;
+  const busy = $('busy');
+  if (b) {
+    const p = U.clamp((st.t - b.start) / (b.until - b.start), 0, 1);
+    busy.classList.remove('hidden');
+    const html = `<b>${esc(b.label)}</b><span>até ${U.clock(b.until)}</span><div class="meter"><i style="width:${(p * 100).toFixed(1)}%"></i></div>`;
+    if (html !== UI._busy) { busy.innerHTML = html; UI._busy = html; }
+  } else if (!busy.classList.contains('hidden')) { busy.classList.add('hidden'); UI._busy = ''; }
+};
+
+UI.tick = now => {
+  UI.top();
+  UI.hint();
+  if (now - UI.last > 700) { UI.last = now; UI.render(); }
+};
+
+/* =================== PAINÉIS =================== */
+const P = {};
+
+P.voce = () => {
+  const st = S(), H = DZ.home(), PL = st.player, L = DZ.level(), N = DZ.nextLevel(), h = U.hour(st.t);
+  const rs = PL.reg && DZ.store(PL.reg);
+  const where = PL.busy ? `${esc(PL.busy.label)} até ${U.clock(PL.busy.until)}` : rs ? `Trabalhando no caixa de ${esc(rs.name)}` : 'Livre para trabalhar';
+  const night = h >= 18 || h < 5;
+  const prev = DZ.LEVELS[L.n - 1].worth;
+  const gigs = DZ.GIGS.map(g => {
+    const okH = h >= g.from && h < g.to;
+    return `<li class="li"><div><b>${esc(g.n)}</b><small>${g.h}h de trabalho · −${g.e} energia · ${g.from}h às ${g.to}h</small></div>
+      <div class="end"><span class="money">+${M(g.pay)}</span><button class="btn small" data-a="gig" data-g="${g.id}" ${PL.busy || !okH ? 'disabled' : ''}>${okH ? 'Fazer' : 'Fora do horário'}</button></div></li>`;
+  }).join('');
+  const homes = DZ.HOMES.map(o => {
+    const me = o.id === PL.home, lock = DZ.level().n < o.lvl;
+    return `<li class="li ${me ? 'sel' : ''}"><div><b>${esc(o.n)}</b><small>${esc(o.d)} ${M(o.rent)} por semana.</small></div>
+      <div class="end">${me ? '<span class="tag">Sua casa</span>' : lock ? `<span class="tag mute">Nível ${o.lvl}</span>` : `<button class="btn small" data-a="home" data-h="${o.id}">Mudar</button>`}</div></li>`;
+  }).join('');
+  return `
+  <section class="card hero">
+    <h2>${esc(L.name)}</h2>
+    <p class="mute">Nível ${L.n} de 8 · patrimônio ${U.short(DZ.worth())}</p>
+    ${N ? `${meter(st.peak - prev, N.worth - prev, 'gold')}<p class="small">Próximo nível: <b>${esc(N.name)}</b> com ${U.short(N.worth)} de patrimônio.</p>` : '<p>Você chegou ao topo de Porto Celeste.</p>'}
+  </section>
+  <section class="card">
+    <div class="row"><h3>Energia</h3><b>${Math.round(st.energy)} / ${H.maxE}</b></div>
+    ${meter(st.energy, H.maxE, st.energy < 25 ? 'bad' : 'en')}
+    <p class="small">${where}. Trabalhar no caixa gasta 6 de energia por hora. Com energia zerada você desmaia e paga hospital.</p>
+    <div class="btns"><button class="btn primary" data-a="sleep" ${PL.busy ? 'disabled' : ''}>${night ? 'Dormir até 7h' : 'Tirar um cochilo (3h)'}</button>${PL.reg ? '<button class="btn" data-a="stopWork">Sair do caixa</button>' : ''}</div>
+  </section>
+  <section class="card"><h3>Bicos</h3><p class="small mute">Dinheiro rápido para o primeiro negócio. O tempo acelera enquanto você trabalha; suas lojas continuam funcionando.</p><ul class="list">${gigs}</ul></section>
+  <section class="card"><h3>Moradia</h3><p class="small mute">Casa melhor = mais energia máxima para tocar o negócio.</p><ul class="list">${homes}</ul></section>`;
+};
+
+P.imoveis = () => {
+  const st = S(), lvl = DZ.level().n;
+  const did = st.citySel || 'vila', d = DZ.dist(did), D = st.districts[did];
+  const locked = lvl < d.lvl;
+  const chips = DZ.DISTRICTS.map(x => `<button class="chip ${x.id === did ? 'on' : ''}" data-a="district" data-d="${x.id}">${esc(x.n)}${lvl < x.lvl ? ` · nível ${x.lvl}` : ''}</button>`).join('');
+  const bizRows = Object.entries(DZ.BIZ).map(([k, b]) => {
+    const dem = d.demand[k];
+    const comp = D.comp[k];
+    return `<div class="bar"><span>${esc(b.n)}${lvl < b.lvl ? ` <em>nível ${b.lvl}</em>` : ''}</span><div class="track"><i style="width:${pct(dem, 1.7)}"></i></div><small>${comp} ${comp === 1 ? 'concorrente' : 'concorrentes'}</small></div>`;
+  }).join('');
+  const lists = D.listings.map(L => {
+    const sz = DZ.SIZES[L.size];
+    const tag = L.tmod >= 1.12 ? '<span class="tag hot">Ponto movimentado</span>' : L.tmod <= .93 ? '<span class="tag mute">Rua tranquila</span>' : '<span class="tag">Movimento normal</span>';
+    const lockS = lvl < sz.lvl;
+    return `<li class="li listing"><div><b>${sz.n} · ${sz.w}×${sz.h}</b><small>Depósito para ${sz.cap} un. · movimento ${Math.round(L.tmod * 100)}%</small>${tag}</div>
+      <div class="end"><span class="money">${M(L.rent)}<small>/semana</small></span>
+      <button class="btn small ${locked || lockS ? '' : 'primary'}" data-a="rent" data-l="${L.id}" ${locked || lockS ? 'disabled' : ''}>${locked ? `Nível ${d.lvl}` : lockS ? `Nível ${sz.lvl}` : 'Alugar'}</button></div></li>`;
+  }).join('');
+  const mine = st.stores.filter(s => s.district === did);
+  return `
+  <div class="chips scroll">${chips}</div>
+  <section class="card">
+    <h2>${esc(d.n)}</h2>
+    <p>${esc(d.d)}</p>
+    <div class="stats3">
+      <div class="stat"><span>Movimento</span><b>${['Baixo', 'Médio', 'Alto', 'Muito alto'][Math.min(3, Math.floor((d.traffic - 4) / 1.6))]}</b></div>
+      <div class="stat"><span>Poder de compra</span><b>${d.wealth < .95 ? 'Popular' : d.wealth < 1.2 ? 'Médio' : d.wealth < 1.45 ? 'Alto' : 'Altíssimo'}</b></div>
+      <div class="stat"><span>Fim de semana</span><b>${d.weekend >= 1 ? '+' : '−'}${Math.abs(Math.round((d.weekend - 1) * 100))}%</b></div>
+    </div>
+  </section>
+  <section class="card"><h3>Pontos para alugar</h3><p class="small mute">Entrada: caução + primeira semana (2× o aluguel). A lista muda toda segunda-feira.</p><ul class="list">${lists}</ul></section>
+  <section class="card"><h3>O que o bairro procura</h3><div class="bars">${bizRows}</div></section>
+  ${mine.length ? `<section class="card"><h3>Seus negócios aqui</h3><ul class="list">${mine.map(s => `<li class="li"><div><b>${esc(s.name)}</b><small>${esc(DZ.BIZ[s.biz].n)} · ${U.stars(s.rep)}</small></div><div class="end"><button class="btn small" data-a="store" data-id="${s.id}">Abrir</button></div></li>`).join('')}</ul></section>` : ''}`;
+};
+
+UI.rentModal = () => {
+  const st = S(), R = UI.rent, d = DZ.dist(R.did), D = st.districts[R.did];
+  const L = D.listings.find(l => l.id === R.lid);
+  if (!L) return '<p>Esse ponto não está mais disponível.</p><div class="btns"><button class="btn" data-a="closeModal">Fechar</button></div>';
+  const lvl = DZ.level().n;
+  const cards = Object.entries(DZ.BIZ).map(([k, b]) => {
+    const lock = lvl < b.lvl;
+    return `<button class="bizcard ${R.biz === k ? 'on' : ''}" data-a="pickBiz" data-b="${k}" ${lock ? 'disabled' : ''} style="--c:${b.awn}">
+      <b>${esc(b.n)}</b><small>${lock ? `Libera no nível ${b.lvl}` : esc(b.d)}</small>
+      <span class="track"><i style="width:${pct(d.demand[k], 1.7)}"></i></span><small>Procura no bairro · ${D.comp[k]} ${D.comp[k] === 1 ? 'concorrente' : 'concorrentes'}</small></button>`;
+  }).join('');
+  const sz = DZ.SIZES[L.size];
+  return `<h2>Alugar ponto ${sz.n.toLowerCase()} em ${esc(d.n)}</h2>
+    <p>${M(L.rent)} por semana · entrada de <b>${M(L.rent * 2)}</b> · você tem ${M(st.cash)}</p>
+    <div class="bizgrid">${cards}</div>
+    <label class="field">Nome da loja<input id="biz-name" maxlength="28" value="${esc(R.name || '')}" autocomplete="off"></label>
+    <div class="btns"><button class="btn" data-a="closeModal">Voltar</button><button class="btn primary" data-a="doRent" ${R.biz ? '' : 'disabled'}>Alugar e começar a montar</button></div>`;
+};
+
+P.financas = () => {
+  const st = S(), d = st.day;
+  const exp = d.cogs + d.wages + d.rent + d.mkt + d.other;
+  const profit = d.rev + d.gig - exp;
+  const rows = [['Vendas', d.rev, 1], ['Bicos', d.gig, 1], ['Custo das mercadorias vendidas', -d.cogs], ['Salários', -d.wages], ['Aluguéis', -d.rent], ['Marketing', -d.mkt], ['Outros (moradia, juros, consertos, frete, multas)', -d.other]]
+    .filter(r => r[1] !== 0 || r[2]).map(([n, v]) => `<li class="li"><span>${n}</span><b class="${v < 0 ? 'neg' : ''}">${M(v)}</b></li>`).join('');
+  const hist = st.history.slice(-14);
+  const chartH = hist.length ? chart(hist.map(h => h.profit), hist.map(h => h.d), hist.map(h => `Dia ${h.d}: ${M(h.profit)}`)) : '<p class="small mute">O gráfico aparece depois do primeiro dia completo.</p>';
+  const lim = sim.creditLimit();
+  const avail = Math.max(0, lim - st.debt);
+  const loans = [5000, 20000, 50000, 100000, 250000].filter(v => v <= avail).slice(0, 4);
+  const stores = st.stores.map(s => {
+    const t = s.today, pr = t.rev - t.cogs - t.wages;
+    return `<li class="li"><div><b>${esc(s.name)}</b><small>${t.served} vendas · ${U.stars(s.rep)}</small></div><div class="end"><span>${M(t.rev)}</span><b class="${pr < 0 ? 'neg' : 'pos'}">${M(pr)}</b></div></li>`;
+  }).join('');
+  let rent = 0;
+  for (const s of st.stores) if (!s.owned) rent += s.rent;
+  const toMon = (7 - U.wd(st.t)) % 7 || 7;
+  return `
+  <div class="stats3 big">
+    <div class="stat"><span>Caixa</span><b class="${st.cash < 0 ? 'neg' : ''}">${U.short(st.cash)}</b></div>
+    <div class="stat"><span>Dívida</span><b>${U.short(st.debt)}</b></div>
+    <div class="stat"><span>Patrimônio</span><b>${U.short(DZ.worth())}</b></div>
+  </div>
+  <section class="card"><div class="row"><h3>Hoje até agora</h3><b class="${profit < 0 ? 'neg' : 'pos'}">${M(profit)}</b></div><ul class="list tight">${rows}</ul></section>
+  <section class="card"><h3>Lucro dos últimos dias</h3>${chartH}</section>
+  ${stores ? `<section class="card"><h3>Lojas hoje</h3><p class="small mute">Faturamento e lucro operacional (vendas − mercadoria − salários).</p><ul class="list">${stores}</ul></section>` : ''}
+  <section class="card"><h3>Banco Porto Celeste</h3>
+    <p class="small">Juros de 1,2% por semana sobre a dívida. Limite atual: <b>${M(lim)}</b> (metade dos seus bens).</p>
+    <div class="btns">${loans.map(v => `<button class="btn small" data-a="loan" data-v="${v}">Pegar ${U.short(v)}</button>`).join('') || '<span class="small mute">Sem limite disponível agora.</span>'}</div>
+    ${st.debt > 0 ? `<div class="btns">${[1000, 5000, 20000].filter(v => v < st.debt).map(v => `<button class="btn small" data-a="repay" data-v="${v}">Pagar ${U.short(v)}</button>`).join('')}<button class="btn small" data-a="repay" data-v="${Math.ceil(st.debt)}">Quitar tudo</button></div>` : ''}
+  </section>
+  <section class="card"><h3>Contas da semana</h3><p class="small">Cobradas na segunda-feira (em ${toMon} ${toMon === 1 ? 'dia' : 'dias'}): aluguéis ${M(rent)}, moradia ${M(DZ.home().rent)}, juros ${M(st.debt * .012)} e 10% de imposto sobre o lucro da semana (${M(Math.max(0, st.week.profit) * .1)} até ontem).</p></section>`;
+};
+
+P.metas = () => {
+  const st = S();
+  const next = DZ.GOALS.find(g => !st.goals[g.id]);
+  const list = DZ.GOALS.map(g => {
+    const done = st.goals[g.id];
+    const isNext = next && next.id === g.id;
+    return `<li class="goal ${done ? 'done' : ''} ${isNext ? 'next' : ''}"><i>${done ? '✓' : ''}</i><div><b>${esc(g.t)}</b>${isNext || done ? `<small>${done ? `Concluída no dia ${done}` : esc(g.d)}</small>` : ''}</div></li>`;
+  }).join('');
+  const log = (st.log || []).slice(0, 12).map(l => `<li class="li ${l.kind}"><small>Dia ${U.day(l.t)} · ${U.clock(l.t)}</small><span>${esc(l.msg)}</span></li>`).join('');
+  return `
+  <section class="card"><h3>Metas</h3><ul class="goals">${list}</ul></section>
+  <div class="stats3">
+    <div class="stat"><span>Dias jogados</span><b>${U.day(st.t)}</b></div>
+    <div class="stat"><span>Clientes</span><b>${U.num(st.stats.customers)}</b></div>
+    <div class="stat"><span>Faturamento</span><b>${U.short(st.stats.revenue)}</b></div>
+  </div>
+  ${log ? `<section class="card"><h3>Últimas notícias</h3><ul class="list log">${log}</ul></section>` : ''}`;
+};
+
+P.loja = s => {
+  const st = S(), B = DZ.BIZ[s.biz], d = DZ.dist(s.district), t = s.today;
+  const open = sim.isOpen(s, st.t);
+  const ready = sim.readiness(s);
+  const sat = t.satN ? t.satSum / t.satN : null;
+  const tr = sim.traffic(s);
+  const day0 = Math.floor(st.t / 1440) * 1440;
+  let fc = 0;
+  for (let h = s.open; h < s.close; h++) fc += sim.traffic(s, day0 + h * 60 + 30).rate;
+  const regs = sim.registers(s);
+  const atReg = regs.map((r, i) => `<li class="li"><span>Caixa ${i + 1}</span><b>${r._staff ? (r._staff.player ? 'Você' : esc((s.staff.find(e => e.id === r._staff.emp) || {}).name || '')) : '<span class="neg">Ninguém</span>'}</b><small>${(r._q || []).length} na fila</small></li>`).join('');
+  const dispCap = s.items.reduce((n, i) => n + (i.prod ? DZ.EQUIP[i.eq].cap : 0), 0);
+  const dispNow = s.items.reduce((n, i) => n + (i.prod ? i.stock : 0), 0);
+  const fac = [['Base do ponto', tr.base, 'por hora'], ['Horário', tr.hour], ['Procura no bairro', tr.dem], ['Reputação', tr.rep], ['Variedade', tr.variety], ['Concorrência', tr.comp], ['Clima', tr.wx], ['Marketing', tr.mkt], ['Evento', tr.ev]];
+  const facHtml = fac.map(([n, v, u], i) => `<div class="bar"><span>${n}</span><div class="track"><i class="${v < 1 && i ? 'neg' : ''}" style="width:${pct(i ? v : v / 20, i ? 2 : 1)}"></i></div><small>${i ? x2(v) : v.toFixed(1).replace('.', ',') + ' ' + u}</small></div>`).join('');
+  const hist = (s.hist || []).slice(-7);
+  const hopts = (a, b, v) => { let o = ''; for (let h = a; h <= b; h++) o += `<option value="${h}" ${h === v ? 'selected' : ''}>${h}h</option>`; return o; };
+  return `
+  <section class="card hero" style="--c:${B.awn}">
+    <div class="row"><div><h2>${esc(s.name)}</h2><p class="mute">${esc(B.n)} · ${esc(d.n)} · ${DZ.SIZES[s.size].n.toLowerCase()} ${s.w}×${s.h}</p></div><div class="starsbig" title="Reputação ${Math.round(s.rep)}">${U.stars(s.rep)}</div></div>
+    <div class="btns">
+      ${s.active ? `<button class="btn" data-a="toggleActive">Fechar as portas</button>` : `<button class="btn primary" data-a="toggleActive">Abrir as portas</button>`}
+      ${st.player.reg === s.id ? '<button class="btn" data-a="stopWork">Sair do caixa</button>' : `<button class="btn ${regs.length && !regs.some(r => r._staff) ? 'hot' : ''}" data-a="work" ${st.player.busy ? 'disabled' : ''}>Assumir o caixa</button>`}
+    </div>
+    <p class="small">${open ? 'Aberta agora' : s.active ? `Fechada agora · abre às ${s.open}h` : 'Portas fechadas: monte a loja e abra quando estiver pronta.'}</p>
+  </section>
+  ${ready.some(r => !r.ok) ? `<section class="card warn"><h3>Antes de abrir</h3><ul class="check">${ready.map(r => `<li class="${r.ok ? 'ok' : ''}"><i>${r.ok ? '✓' : ''}</i>${r.t}</li>`).join('')}</ul></section>` : ''}
+  <div class="stats3">
+    <div class="stat"><span>Vendas hoje</span><b>${M(t.rev)}</b></div>
+    <div class="stat"><span>Clientes</span><b>${t.cust}</b><small>${t.lost} saíram sem comprar</small></div>
+    <div class="stat"><span>Satisfação</span><b>${sat == null ? '–' : Math.round(sat)}</b><small>reputação ${Math.round(s.rep)}</small></div>
+  </div>
+  <section class="card">
+    <div class="row"><h3>Limpeza</h3><b>${Math.round(s.clean)}%</b></div>${meter(s.clean, 100, s.clean < 50 ? 'bad' : 'ok')}
+    <div class="row"><h3>Expositores</h3><b>${dispNow} / ${dispCap}</b></div>${meter(dispNow, Math.max(1, dispCap), 'gold')}
+    <div class="btns"><button class="btn small" data-a="clean">Limpar (−8 energia)</button><button class="btn small" data-a="restock">Repor expositores (−4 energia)</button></div>
+  </section>
+  ${regs.length ? `<section class="card"><h3>Caixas</h3><ul class="list tight">${atReg}</ul></section>` : ''}
+  <section class="card"><div class="row"><h3>Movimento</h3><b>${tr.rate.toFixed(1).replace('.', ',')} clientes/h</b></div>
+    <p class="small mute">Previsão para hoje: cerca de ${Math.round(fc)} clientes no horário de funcionamento.</p><div class="bars">${facHtml}</div></section>
+  <section class="card"><h3>Horário de funcionamento</h3>
+    <div class="row2"><label class="field">Abre<select id="h-open" data-c="open">${hopts(5, 12, s.open)}</select></label><label class="field">Fecha<select id="h-close" data-c="close">${hopts(14, 24, s.close)}</select></label></div>
+    <p class="small mute">Funcionários recebem por hora aberta.</p></section>
+  ${hist.length ? `<section class="card"><h3>Faturamento por dia</h3>${chart(hist.map(h => h.rev), hist.map((h, i) => U.day(st.t) - hist.length + i), hist.map(h => M(h.rev)))}</section>` : ''}
+  <section class="card"><h3>Imóvel</h3>
+    <p class="small">${s.owned ? 'O imóvel é seu: sem aluguel.' : `Aluguel de ${M(s.rent)} por semana. Caução de ${M(s.deposit)} devolvida ao encerrar.`}</p>
+    <div class="btns">${s.owned ? '' : `<button class="btn small" data-a="buyProp">Comprar o imóvel por ${U.short(s.price)}</button>`}<button class="btn small danger" data-a="closeStore">${s.owned ? 'Vender e fechar' : 'Encerrar contrato'}</button></div>
+  </section>`;
+};
+
+P.montar = s => {
+  const st = S(), B = DZ.BIZ[s.biz];
+  const it = UI.selItem && s.items.find(i => i.id === UI.selItem);
+  let sel = '';
+  if (it) {
+    const e = DZ.EQUIP[it.eq];
+    const opts = (e.holds || []).filter(p => B.prods[p]);
+    sel = `<section class="card selcard"><div class="row"><h3>${esc(e.n)}</h3><button class="btn small ghost" data-a="deselect">Fechar</button></div>
+      ${opts.length ? `<label class="field">Produto exposto<select id="it-prod" data-c="assign">${opts.map(p => `<option value="${p}" ${p === it.prod ? 'selected' : ''}>${esc(DZ.PRODUCTS[p].n)}</option>`).join('')}</select></label>
+      <div class="row"><span>Nas prateleiras</span><b>${it.stock} / ${e.cap}</b></div>${meter(it.stock, e.cap, 'gold')}` : `<p class="small">${esc(e.d || '')}</p>`}
+      ${it.broken ? `<p class="neg small">Quebrado: clientes não conseguem pegar produtos aqui.</p>` : ''}
+      <div class="btns">${it.broken ? `<button class="btn small primary" data-a="repair">Consertar por ${M(Math.round(e.p * .15))}</button>` : ''}<button class="btn small" data-a="moveItem">Mover</button><button class="btn small danger" data-a="sellItem">Vender por ${M(e.p * .5)}</button></div></section>`;
+  }
+  const list = Object.entries(DZ.EQUIP).filter(([k, e]) => {
+    if (e.only && !e.only.includes(s.biz)) return false;
+    if (e.kind === 'display') return e.holds.some(p => B.prods[p]);
+    if (e.kind === 'table') return B.food || s.biz === 'livraria';
+    return true;
+  }).map(([k, e]) => {
+    const holds = e.holds ? e.holds.filter(p => B.prods[p]).map(p => DZ.PRODUCTS[p].n).join(', ') : (e.d || '');
+    const img = DZ.R.thumb(k, s.biz);
+    const on = UI.place && UI.place.eq === k && !UI.place.move;
+    return `<button class="eq ${on ? 'on' : ''}" data-a="pick" data-e="${k}" ${st.cash < e.p ? 'disabled' : ''}>
+      ${img ? `<img src="${img}" alt="">` : ''}<span><b>${esc(e.n)}</b><small>${esc(holds)}${e.cap ? ` · ${e.cap} un.` : ''}</small></span><em>${M(e.p)}</em></button>`;
+  }).join('');
+  const amb = sim.ambience(s);
+  return `${sel}
+  <section class="card"><h3>Montar a loja</h3><p class="small">Escolha um item e clique na planta da loja para posicionar. Clique num item já colocado para trocar o produto, mover ou vender. Deixe sempre um caminho livre até a porta.</p>
+  <div class="row"><span class="small">Ambiente (decoração)</span><b>${amb < .5 ? 'Sem graça' : amb < 1.5 ? 'Agradável' : amb < 3 ? 'Charmoso' : 'Encantador'}</b></div>${meter(Math.min(amb, 5.6), 5.6, 'gold')}</section>
+  <div class="eqlist">${list}</div>`;
+};
+
+P.estoque = s => {
+  const st = S(), B = DZ.BIZ[s.biz];
+  const cap = DZ.SIZES[s.size].cap, used = sim.storageUsed(s);
+  const off = sim.offered(s);
+  const mgr = s.staff.some(e => e.role === 'gerente');
+  const rep = s.staff.some(e => e.role === 'repositor');
+  const pend = {};
+  for (const o of s.pending) pend[o.p] = (pend[o.p] || 0) + o.q;
+  const cards = Object.keys(B.prods).map(p => {
+    const pr = DZ.PRODUCTS[p];
+    const has = off.has(p);
+    const unit = sim.unitCost(s, p);
+    const fair = sim.fair(s, p);
+    const price = s.prices[p];
+    const margin = Math.round((1 - pr.c / price) * 100);
+    const need = Object.entries(DZ.EQUIP).filter(([, e]) => e.holds && e.holds.includes(p)).map(([, e]) => e.n).join(' ou ');
+    const sug = Math.max(10, Math.ceil((sim.dispCap(s, p) * 1.2 - sim.dispStock(s, p) - (s.storage[p] || 0)) / 10) * 10);
+    const q = UI.qty[s.id + p] || sug;
+    const promo = st.event && st.event.id === 'promo' && st.event.prod === p;
+    return `<article class="prod ${has ? '' : 'off'}">
+      <header><i style="background:${pr.col}"></i><b>${esc(pr.n)}</b>${promo ? '<span class="tag hot">Promoção −30%</span>' : ''}</header>
+      ${has ? `<div class="nums"><span>Expositor <b>${sim.dispStock(s, p)}/${sim.dispCap(s, p)}</b></span><span>Depósito <b>${s.storage[p] || 0}</b></span>${pend[p] ? `<span>Chegando <b>${pend[p]}</b></span>` : ''}</div>` : `<p class="small mute">Fora dos expositores. Instale ${esc(need)} ou troque o produto de um expositor na aba Montar.</p>`}
+      <div class="row2">
+        <label class="field">Preço de venda<input id="pr-${p}" type="number" inputmode="decimal" min="0.5" step="0.5" value="${price}" data-c="price" data-p="${p}"></label>
+        <div class="small pinfo">Custo ${M(unit)} · margem ${margin}%<br>Preço justo aqui: ${M(fair)}</div>
+      </div>
+      ${has ? `<div class="row2 order">
+        <label class="field">Quantidade<input id="q-${p}" type="number" inputmode="numeric" min="1" step="10" value="${q}" data-c="qty" data-p="${p}"></label>
+        <div class="btns"><button class="btn small" data-a="order" data-p="${p}">Pedir · ${M(unit * q)}<small>chega 6h</small></button><button class="btn small hot" data-a="order" data-p="${p}" data-x="1">Expresso · ${M(unit * q * 1.3)}<small>agora</small></button></div>
+      </div>
+      ${mgr ? `<label class="field inline">Estoque alvo do gerente<input id="tg-${p}" type="number" min="0" step="10" value="${sim.target(s, p)}" data-c="target" data-p="${p}"></label>` : ''}` : ''}
+    </article>`;
+  }).join('');
+  return `
+  <section class="card"><div class="row"><h3>Depósito</h3><b>${used} / ${cap} un.</b></div>${meter(used, cap, used > cap * .9 ? 'bad' : 'gold')}
+    <p class="small">${rep ? 'Seu repositor leva o estoque do depósito para os expositores.' : 'Sem repositor: você precisa repor os expositores.'} ${mgr ? 'O gerente faz pedidos automáticos às 21h.' : 'Um gerente faz pedidos automáticos.'}</p>
+    ${rep ? '' : '<div class="btns"><button class="btn small primary" data-a="restock">Repor expositores (−4 energia)</button></div>'}
+  </section>
+  <p class="small mute pad">Clientes acima do preço justo compram menos; abaixo dele saem mais felizes.</p>
+  <div class="prods">${cards}</div>`;
+};
+
+P.equipe = s => {
+  const st = S();
+  const hours = Math.max(0, s.close - s.open);
+  const daily = s.staff.reduce((n, e) => n + e.wage * hours, 0);
+  const staff = s.staff.map(e => `<li class="li emp"><div><b>${esc(e.name)}</b><small>${esc(DZ.ROLES[e.role].n)} · ${'★'.repeat(e.skill)}${'☆'.repeat(5 - e.skill)}${e.trait ? ' · ' + esc(DZ.TRAITS[e.trait].n) : ''}${e.absent ? ' · <span class="neg">faltou hoje</span>' : ''}</small></div>
+    <div class="end"><span>${M(e.wage)}/h</span><button class="btn small ghost" data-a="fire" data-id="${e.id}">Demitir</button></div></li>`).join('');
+  const regs = sim.registers(s).length;
+  const cashiers = s.staff.filter(e => e.role === 'caixa').length;
+  const cands = st.candidates.map(c => `<li class="li emp"><div><b>${esc(c.name)}</b><small>${esc(DZ.ROLES[c.role].n)} · ${'★'.repeat(c.skill)}${'☆'.repeat(5 - c.skill)}${c.trait ? ' · ' + esc(DZ.TRAITS[c.trait].n) + ': ' + esc(DZ.TRAITS[c.trait].d) : ''}</small></div>
+    <div class="end"><span>${M(c.wage)}/h</span><button class="btn small primary" data-a="hire" data-id="${c.id}">Contratar</button></div></li>`).join('');
+  return `
+  <section class="card"><div class="row"><h3>Sua equipe</h3><b>${s.staff.length} / ${sim.maxStaff(s)}</b></div>
+    ${staff ? `<ul class="list">${staff}</ul>` : '<p class="small mute">Ninguém contratado ainda. Enquanto isso, é você no caixa.</p>'}
+    <p class="small">Folha estimada: <b>${M(daily)}</b> por dia (${hours}h abertas). ${cashiers > regs ? `<span class="neg">Há mais atendentes (${cashiers}) do que caixas (${regs}).</span>` : ''} Demitir custa 8 horas de salário.</p></section>
+  <section class="card"><h3>Candidatos de hoje</h3><p class="small mute">Novos candidatos chegam toda meia-noite.</p>
+    <div class="roles">${Object.values(DZ.ROLES).map(r => `<p class="small"><b>${esc(r.n)}:</b> ${esc(r.d)}</p>`).join('')}</div>
+    <ul class="list">${cands || '<li class="small mute">Ninguém procurando emprego agora.</li>'}</ul></section>`;
+};
+
+P.marketing = s => {
+  const st = S(), lvl = DZ.level().n;
+  const act = s.mkt.map(m => `<li class="li"><span>${esc(DZ.MKT[m.k].n)}</span><b>${m.days} ${m.days === 1 ? 'dia' : 'dias'}</b></li>`).join('');
+  const opts = Object.entries(DZ.MKT).map(([k, m]) => {
+    const lock = lvl < m.lvl;
+    const running = s.mkt.some(x => x.k === k);
+    return `<li class="li mk"><div><b>${esc(m.n)}</b><small>+${Math.round((m.m - 1) * 100)}% de movimento · ${M(m.cost)} por dia${lock ? ` · nível ${m.lvl}` : ''}</small></div>
+      <div class="end btns">${[3, 7, 14].map(dd => `<button class="btn small" data-a="mkt" data-k="${k}" data-d="${dd}" ${lock ? 'disabled' : ''}>${running ? '+' : ''}${dd} dias</button>`).join('')}</div></li>`;
+  }).join('');
+  return `
+  <section class="card"><div class="row"><h3>Campanhas ativas</h3><b>${x2(sim.mktMult(s))}</b></div>${act ? `<ul class="list tight">${act}</ul>` : '<p class="small mute">Nenhuma campanha rodando.</p>'}</section>
+  <section class="card"><h3>Anunciar ${esc(s.name)}</h3><p class="small mute">O custo é cobrado por dia, a partir de hoje. Campanhas somam efeito até ×2,6.</p><ul class="list">${opts}</ul></section>`;
+};
+
+/* =================== AÇÕES =================== */
+const fail = msg => { if (msg && typeof msg === 'string') UI.toast(msg, 'bad'); return !!msg; };
+UI.go = (view, id) => {
+  const st = S();
+  UI.place = null; UI.selItem = null;
+  if (view === 'store') { st.view = 'store'; st.sel = id; st.tab = 'loja'; }
+  else { st.view = 'city'; st.sel = null; if (!CITY_TABS.some(([k]) => k === st.tab)) st.tab = 'imoveis'; }
+  UI.render(true);
+};
+UI.placeCheck = (s, x, y) => {
+  const P2 = UI.place;
+  if (!P2) return 'x';
+  const why = sim.canPlace(s, P2.eq, x, y, P2.move);
+  if (why) return why;
+  if (!P2.move && S().cash < DZ.EQUIP[P2.eq].p) return 'Dinheiro insuficiente.';
+  return null;
+};
+UI.clickStore = (s, cx, cy) => {
+  if (UI.place) {
+    const e = DZ.EQUIP[UI.place.eq];
+    const x = cx - Math.floor((e.w - 1) / 2), y = cy;
+    if (UI.place.move) {
+      const it = s.items.find(i => i.id === UI.place.move);
+      if (!it || fail(sim.move(s, it, x, y))) return;
+      UI.place = null; UI.selItem = it.id;
+    } else {
+      if (fail(sim.place(s, UI.place.eq, x, y))) return;
+      if (S().cash < e.p) UI.place = null;
+    }
+    UI.render(true);
+    return;
+  }
+  const it = sim.itemAt(s, cx, cy);
+  UI.selItem = it ? it.id : null;
+  if (it) S().tab = 'montar';
+  UI.render(true);
+};
+UI.clickCity = did => {
+  const st = S();
+  if (!did) return;
+  st.citySel = did;
+  st.tab = 'imoveis';
+  UI.render(true);
+};
+
+const A = {
+  tab: d => { S().tab = d.t; UI.render(true); $('pane').scrollTop = 0; },
+  city: () => UI.go('city'),
+  store: d => UI.go('store', +d.id),
+  newbiz: () => { UI.go('city'); S().tab = 'imoveis'; UI.render(true); },
+  speed: d => { S().speed = +d.s; },
+  district: d => { S().citySel = d.d; UI.render(true); },
+  rent: (d) => { UI.rent = { did: S().citySel, lid: +d.l, biz: null, name: '' }; UI.modal(UI.rentModal()); },
+  pickBiz: d => {
+    const inp = $('biz-name');
+    const typed = inp && inp.value.trim();
+    const auto = UI.rent.biz && DZ.BIZ[UI.rent.biz].names.includes(typed);
+    UI.rent.biz = d.b;
+    UI.rent.name = !typed || auto ? U.pick(DZ.BIZ[d.b].names) : typed;
+    UI.modal(UI.rentModal());
+  },
+  doRent: () => {
+    const R = UI.rent;
+    const name = $('biz-name') ? $('biz-name').value : '';
+    const s = sim.rent(R.did, R.lid, R.biz, name);
+    if (typeof s === 'string') { UI.toast(s, 'bad'); return; }
+    UI.close();
+    UI.go('store', s.id);
+    S().tab = 'montar';
+    UI.render(true);
+    UI.toast(`${s.name} é sua! Monte a loja: comece por um balcão com caixa e expositores.`, 'good');
+  },
+  closeModal: () => UI.close(),
+  pick: d => { UI.place = { eq: d.e }; UI.selItem = null; UI.render(true); },
+  cancelPlace: () => { UI.place = null; UI.render(true); },
+  deselect: () => { UI.selItem = null; UI.render(true); },
+  moveItem: () => { const s = cur(), it = s && s.items.find(i => i.id === UI.selItem); if (it) { UI.place = { eq: it.eq, move: it.id }; UI.render(true); } },
+  sellItem: () => { const s = cur(), it = s && s.items.find(i => i.id === UI.selItem); if (it) { sim.sell(s, it); UI.selItem = null; UI.render(true); } },
+  repair: () => { const s = cur(), it = s && s.items.find(i => i.id === UI.selItem); if (it && !fail(sim.repair(s, it))) UI.render(true); },
+  order: d => {
+    const s = cur();
+    const q = +($('q-' + d.p) || {}).value || 0;
+    if (fail(sim.order(s, d.p, q, !!d.x))) return;
+    UI.toast(d.x ? `${q} un. de ${DZ.PRODUCTS[d.p].n} no depósito.` : `Pedido feito: ${DZ.PRODUCTS[d.p].n} chega às 6h.`, 'good');
+    UI.render(true);
+  },
+  restock: () => { const s = cur(); if (!fail(sim.restockNow(s))) { UI.toast('Expositores abastecidos.', 'good'); UI.render(true); } },
+  clean: () => { const s = cur(); if (!fail(sim.cleanNow(s))) { UI.toast('Loja limpinha.', 'good'); UI.render(true); } },
+  work: () => { const s = cur(); if (!fail(sim.work(s))) { UI.toast(`Você está no caixa de ${s.name}.`, 'good'); UI.render(true); } },
+  stopWork: () => { S().player.reg = null; UI.render(true); },
+  toggleActive: () => {
+    const s = cur();
+    s.active = !s.active;
+    if (s.active) {
+      const bad = sim.readiness(s).filter(r => !r.ok);
+      UI.toast(bad.length ? `Portas abertas, mas falta: ${bad.map(r => r.t.toLowerCase()).join('; ')}.` : `${s.name} está de portas abertas!`, bad.length ? 'bad' : 'good');
+    }
+    UI.render(true);
+  },
+  hire: d => { const s = cur(); if (!fail(sim.hire(+d.id, s))) { UI.toast('Contratado! Começa já no horário de funcionamento.', 'good'); UI.render(true); } },
+  fire: d => { const s = cur(); sim.fire(s, +d.id); UI.render(true); },
+  mkt: d => { const s = cur(); if (!fail(sim.campaign(s, d.k, +d.d))) { UI.toast(`${DZ.MKT[d.k].n}: campanha no ar.`, 'good'); UI.render(true); } },
+  gig: d => { if (!fail(sim.gig(d.g))) UI.render(true); },
+  sleep: () => { if (!fail(sim.sleep())) UI.render(true); },
+  home: d => { if (!fail(sim.moveHome(d.h))) { UI.toast('Mudança feita!', 'good'); UI.render(true); } },
+  loan: d => { if (!fail(sim.loan(+d.v))) { UI.toast(`Empréstimo de ${M(+d.v)} liberado.`, 'good'); UI.render(true); } },
+  repay: d => { if (!fail(sim.repay(+d.v))) UI.render(true); },
+  buyProp: () => {
+    const s = cur();
+    UI.modal(`<h2>Comprar o imóvel de ${esc(s.name)}?</h2><p>Preço: <b>${M(s.price)}</b>. A caução de ${M(s.deposit)} entra no pagamento. Sem aluguel daqui pra frente, e o imóvel conta no seu patrimônio.</p>
+      <div class="btns"><button class="btn" data-a="closeModal">Agora não</button><button class="btn primary" data-a="confirmBuy">Comprar</button></div>`);
+  },
+  confirmBuy: () => { const s = cur(); UI.close(); if (!fail(sim.buyProperty(s))) UI.toast(`O imóvel de ${s.name} agora é seu!`, 'goal'); UI.render(true); },
+  closeStore: () => {
+    const s = cur();
+    let back = s.owned ? s.price * .9 : s.deposit;
+    for (const it of s.items) back += DZ.EQUIP[it.eq].p * .5 + (it.prod ? it.stock * DZ.PRODUCTS[it.prod].c * .5 : 0);
+    for (const p in s.storage) back += s.storage[p] * DZ.PRODUCTS[p].c * .5;
+    UI.modal(`<h2>Fechar ${esc(s.name)}?</h2><p>Os equipamentos e o estoque são vendidos pela metade do preço${s.owned ? ' e o imóvel por 90% do valor' : ' e a caução é devolvida'}. Você recebe cerca de <b>${M(back)}</b>. A equipe é dispensada.</p>
+      <div class="btns"><button class="btn" data-a="closeModal">Manter aberta</button><button class="btn danger" data-a="confirmClose">Fechar negócio</button></div>`);
+  },
+  confirmClose: () => { const s = cur(); UI.close(); const v = sim.closeStore(s); UI.toast(`${s.name} fechou. Você recebeu ${M(v)}.`, 'info'); UI.go('city'); },
+  menu: () => UI.modal(`<h2>Menu</h2><p class="small">O jogo salva sozinho todo dia, neste navegador.</p>
+    <div class="btns col"><button class="btn primary" data-a="closeModal">Continuar</button><button class="btn" data-a="help">Como jogar</button><button class="btn" data-a="save">Salvar agora</button><button class="btn danger" data-a="askNew">Novo jogo</button></div>`),
+  save: () => { UI.close(); UI.toast(DZ.save() ? 'Jogo salvo.' : 'Este navegador não permite salvar.', 'info'); },
+  askNew: () => UI.modal(`<h2>Começar do zero?</h2><p>Todo o progresso atual será apagado.</p><div class="btns"><button class="btn" data-a="closeModal">Cancelar</button><button class="btn danger" data-a="confirmNew">Apagar e recomeçar</button></div>`),
+  confirmNew: () => { DZ.wipe(); DZ.newGame(); UI.place = null; UI.selItem = null; UI.close(); UI.ticker(); UI.welcome(); },
+  help: () => UI.help(),
+  startGame: () => { S().seen.welcome = true; UI.close(); },
+};
+UI.welcome = () => UI.modal(`<h2>Bem-vindo a Porto Celeste</h2>
+  <p>Você chegou à cidade com <b>R$ 3.000</b> e um sonho: construir um império do zero até virar <b>magnata</b>, com R$ 1 milhão de patrimônio.</p>
+  <ul class="steps">
+    <li><b>Junte dinheiro</b> com bicos (aba Você) ou um empréstimo (Finanças).</li>
+    <li><b>Alugue um ponto</b> em Imóveis. Um mercadinho na Vila Operária é um ótimo começo.</li>
+    <li><b>Monte a loja</b>: balcão com caixa, expositores e um pouco de decoração.</li>
+    <li><b>Compre estoque</b>, reponha os expositores, abra as portas e atenda o caixa.</li>
+    <li><b>Cresça</b>: contrate, anuncie e conquiste bairros mais ricos.</li>
+  </ul>
+  <div class="btns"><button class="btn primary" data-a="startGame">Começar</button></div>`);
+UI.help = () => UI.modal(`<h2>Como jogar</h2>
+  <ul class="steps">
+    <li><b>Tempo:</b> use os botões de velocidade no topo. Barra de espaço pausa.</li>
+    <li><b>Clientes</b> entram, procuram produtos nos expositores, pagam no caixa e julgam preço, fila, limpeza e decoração. Isso vira reputação, e reputação traz mais clientes.</li>
+    <li><b>Estoque:</b> pedidos normais chegam às 6h; o expresso chega na hora por 30% a mais. Do depósito, alguém precisa levar para os expositores.</li>
+    <li><b>Equipe:</b> atendentes no caixa, repositor, limpeza e um gerente que faz pedidos sozinho.</li>
+    <li><b>Contas:</b> salários por hora aberta, aluguel e impostos toda segunda. Saldo negativo paga juros.</li>
+    <li><b>Níveis</b> sobem com o patrimônio e liberam bairros, negócios, imóveis maiores e campanhas.</li>
+    <li><b>Atalhos:</b> espaço pausa, 1 a 3 mudam a velocidade, Esc cancela a construção.</li>
+  </ul>
+  <div class="btns"><button class="btn primary" data-a="closeModal">Entendi</button></div>`);
+DZ.onWin = () => UI.modal(`<h2>Magnata de Porto Celeste!</h2><p>Você saiu de um quarto alugado e R$ 3.000 para <b>${U.short(DZ.worth())}</b> de patrimônio em ${U.day(S().t)} dias. A cidade inteira conhece seu nome.</p><p>Pode continuar jogando e expandindo o império.</p><div class="btns"><button class="btn primary" data-a="closeModal">Continuar</button></div>`);
+DZ.onNewDay = () => { DZ.save(); UI.ticker(); };
+
+UI.bind = () => {
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-a]');
+    if (!b || b.disabled) return;
+    const fn = A[b.dataset.a];
+    if (fn) fn(b.dataset, b);
+  });
+  document.addEventListener('change', e => {
+    const el = e.target.closest('[data-c]');
+    if (!el) return;
+    const s = cur(), k = el.dataset.c;
+    if (k === 'price' && s) sim.setPrice(s, el.dataset.p, el.value);
+    else if (k === 'qty' && s) UI.qty[s.id + el.dataset.p] = Math.max(1, Math.floor(+el.value || 1));
+    else if (k === 'target' && s) s.target[el.dataset.p] = Math.max(0, Math.floor(+el.value || 0));
+    else if (k === 'open' && s) { s.open = +el.value; if (s.close - s.open < 4) s.close = Math.min(24, s.open + 4); }
+    else if (k === 'close' && s) { s.close = +el.value; if (s.close - s.open < 4) s.open = Math.max(5, s.close - 4); }
+    else if (k === 'assign' && s) { const it = s.items.find(i => i.id === UI.selItem); if (it) sim.assignProd(s, it, el.value); }
+    el.blur();
+    UI.render(true);
+  });
+  document.addEventListener('input', e => {
+    const el = e.target;
+    if (el.dataset && el.dataset.c === 'qty') {
+      const s = cur();
+      if (!s) return;
+      const q = Math.max(1, Math.floor(+el.value || 1));
+      UI.qty[s.id + el.dataset.p] = q;
+      const box = el.closest('.order');
+      const u = sim.unitCost(s, el.dataset.p);
+      if (box) {
+        const bs = box.querySelectorAll('button');
+        if (bs[0]) bs[0].innerHTML = `Pedir · ${M(u * q)}<small>chega 6h</small>`;
+        if (bs[1]) bs[1].innerHTML = `Expresso · ${M(u * q * 1.3)}<small>agora</small>`;
+      }
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.target.closest && e.target.closest('input,select,textarea')) {
+      if (e.key === 'Enter' && e.target.id === 'biz-name' && UI.rent && UI.rent.biz) A.doRent();
+      return;
+    }
+    if (e.key === 'Escape') { if (UI.modalOpen) UI.close(); else if (UI.place) A.cancelPlace(); else if (UI.selItem) A.deselect(); }
+    else if (e.key === ' ' && !UI.modalOpen) { e.preventDefault(); const st = S(); if (st.speed) { UI._prevSpeed = st.speed; st.speed = 0; } else st.speed = UI._prevSpeed || 1; }
+    else if (/^[123]$/.test(e.key) && !UI.modalOpen) S().speed = +e.key;
+  });
+  const pane = $('pane');
+  pane.addEventListener('pointerdown', () => { UI.pressing = true; });
+  window.addEventListener('pointerup', () => { setTimeout(() => { UI.pressing = false; }, 60); });
+  $('modal').addEventListener('click', e => { if (e.target.id === 'modal' && S().seen.welcome) UI.close(); });
+
+  const cv = $('cv');
+  const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener('pointermove', e => {
+    const [x, y] = pos(e);
+    const s = cur();
+    if (s) {
+      UI.hover = DZ.R.cellAt(s, x, y);
+      const [cx, cy] = UI.hover;
+      cv.style.cursor = UI.place ? 'crosshair' : sim.itemAt(s, cx, cy) ? 'pointer' : 'default';
+    } else { DZ.R.hoverDist = DZ.R.cityHit(x, y); cv.style.cursor = DZ.R.hoverDist ? 'pointer' : 'default'; }
+  });
+  cv.addEventListener('pointerleave', () => { UI.hover = null; DZ.R.hoverDist = null; });
+  cv.addEventListener('click', e => {
+    const [x, y] = pos(e);
+    const s = cur();
+    if (s) { const c = DZ.R.cellAt(s, x, y); UI.hover = c; UI.clickStore(s, c[0], c[1]); }
+    else UI.clickCity(DZ.R.cityHit(x, y));
+  });
+  cv.addEventListener('contextmenu', e => { if (UI.place) { e.preventDefault(); A.cancelPlace(); } });
+};
+})();

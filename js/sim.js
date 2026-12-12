@@ -1,0 +1,1037 @@
+/* Simulação: tempo, clientes, funcionários, economia, eventos */
+(() => {
+const DZ = window.DZ, U = DZ.U;
+const sim = DZ.sim = {};
+const DIRS = [[0, 1], [-1, 0], [1, 0], [0, -1]];
+const st = () => DZ.S;
+const emit = (msg, kind) => { if (DZ.emit) DZ.emit(msg, kind || 'info'); };
+const EQ = id => DZ.EQUIP[id];
+
+/* ---------------- grade e caminhos ---------------- */
+sim.dirty = s => {
+  s._g = null; s._off = null; s._amb = null;
+  for (const it of s.items) { it._spots = null; it._sc = undefined; }
+  for (const a of s._ag || []) { a.repath = true; a.spot = null; }
+  for (const id in s._wk || {}) { s._wk[id].path = null; s._wk[id].at = null; }
+};
+sim.grid = s => {
+  if (s._g) return s._g;
+  const occ = new Int32Array(s.w * s.h);
+  for (const it of s.items) {
+    const e = EQ(it.eq);
+    for (let y = it.y; y < it.y + e.h; y++) for (let x = it.x; x < it.x + e.w; x++)
+      if (x >= 0 && y >= 0 && x < s.w && y < s.h) occ[y * s.w + x] = it.id;
+  }
+  s._g = { occ };
+  return s._g;
+};
+sim.free = (s, x, y) => x >= 0 && y >= 0 && x < s.w && y < s.h && !sim.grid(s).occ[y * s.w + x];
+sim.itemAt = (s, x, y) => {
+  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return null;
+  const id = sim.grid(s).occ[y * s.w + x];
+  return id ? s.items.find(i => i.id === id) : null;
+};
+sim.adjCells = (s, it) => {
+  const e = EQ(it.eq), out = [];
+  for (let x = it.x; x < it.x + e.w; x++) out.push([x, it.y + e.h]);
+  for (let y = it.y; y < it.y + e.h; y++) { out.push([it.x - 1, y]); out.push([it.x + e.w, y]); }
+  for (let x = it.x; x < it.x + e.w; x++) out.push([x, it.y - 1]);
+  return out.filter(([x, y]) => sim.free(s, x, y));
+};
+sim.goalFn = (s, g) => {
+  if (!g) return null;
+  if (g.type === 'item') {
+    const it = s.items.find(i => i.id === g.id);
+    if (!it) return null;
+    const set = new Set(sim.adjCells(s, it).map(([x, y]) => y * s.w + x));
+    return (x, y) => set.has(y * s.w + x);
+  }
+  if (g.type === 'cell') return (x, y) => x === g.x && y === g.y;
+  if (g.type === 'door') return (x, y) => x === s.door && y === s.h - 1;
+  return null;
+};
+sim.bfs = (s, sx, sy, goal) => {
+  const W = s.w, H = s.h, occ = sim.grid(s).occ;
+  const prev = new Int32Array(W * H).fill(-2);
+  const start = sy * W + sx;
+  const q = [start];
+  prev[start] = -1;
+  for (let qi = 0; qi < q.length; qi++) {
+    const c = q[qi], cx = c % W, cy = (c / W) | 0;
+    if (goal(cx, cy) && !occ[c]) {
+      const path = [];
+      let k = c;
+      while (k !== -1) { path.push([k % W, (k / W) | 0]); k = prev[k]; }
+      return path.reverse();
+    }
+    for (const [dx, dy] of DIRS) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const n = ny * W + nx;
+      if (prev[n] !== -2 || occ[n]) continue;
+      prev[n] = c;
+      q.push(n);
+    }
+  }
+  return null;
+};
+sim.route = (s, a, g) => {
+  a.gk = g;
+  const goal = sim.goalFn(s, g);
+  if (!goal) return false;
+  let sx = Math.floor(a.x), sy = Math.floor(a.y);
+  const pre = [];
+  if (sy >= s.h) { sx = s.door; sy = s.h - 1; pre.push([sx, sy]); }
+  sx = U.clamp(sx, 0, s.w - 1); sy = U.clamp(sy, 0, s.h - 1);
+  const p = sim.bfs(s, sx, sy, goal);
+  if (!p) return false;
+  a.path = pre.concat(p);
+  return true;
+};
+sim.walk = (a, dt, spd) => {
+  let move = (spd || a.spd) * dt;
+  while (a.path && a.path.length && move > 0) {
+    const [tx, ty] = a.path[0];
+    const cx = tx + .5, cy = ty + .5;
+    const dx = cx - a.x, dy = cy - a.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= move) { a.x = cx; a.y = cy; move -= dist; a.path.shift(); }
+    else { a.x += dx / dist * move; a.y += dy / dist * move; a.face = dx < -0.01 ? -1 : dx > 0.01 ? 1 : a.face; move = 0; a.moving = true; return false; }
+  }
+  a.moving = false;
+  return true;
+};
+sim.reachable = s => {
+  const W = s.w, H = s.h, occ = sim.grid(s).occ;
+  const d0 = (H - 1) * W + s.door;
+  if (occ[d0]) return false;
+  const seen = new Uint8Array(W * H);
+  const q = [d0];
+  seen[d0] = 1;
+  for (let i = 0; i < q.length; i++) {
+    const c = q[i], cx = c % W, cy = (c / W) | 0;
+    for (const [dx, dy] of DIRS) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const n = ny * W + nx;
+      if (seen[n] || occ[n]) continue;
+      seen[n] = 1;
+      q.push(n);
+    }
+  }
+  for (const it of s.items) if (!sim.adjCells(s, it).some(([x, y]) => seen[y * W + x])) return false;
+  return true;
+};
+sim.canPlace = (s, eq, x, y, ignore) => {
+  const e = EQ(eq);
+  if (x < 0 || y < 0 || x + e.w > s.w || y + e.h > s.h) return 'Fora da loja.';
+  const occ = sim.grid(s).occ;
+  for (let yy = y; yy < y + e.h; yy++) for (let xx = x; xx < x + e.w; xx++) {
+    const o = occ[yy * s.w + xx];
+    if (o && o !== ignore) return 'Espaço ocupado.';
+    if (xx === s.door && yy === s.h - 1) return 'Não bloqueie a porta.';
+  }
+  const saved = s.items;
+  s.items = saved.filter(i => i.id !== ignore).concat([{ id: -1, eq, x, y }]);
+  s._g = null;
+  const ok = sim.reachable(s);
+  s.items = saved;
+  s._g = null;
+  return ok ? null : 'Isso bloquearia a passagem dos clientes.';
+};
+
+/* ---------------- loja: consultas ---------------- */
+sim.offered = s => {
+  if (s._off) return s._off;
+  const set = new Set();
+  for (const it of s.items) if (it.prod && EQ(it.eq).kind === 'display') set.add(it.prod);
+  s._off = set;
+  return set;
+};
+sim.registers = s => s.items.filter(it => EQ(it.eq).kind === 'register');
+sim.isOpen = (s, t) => { const h = U.hour(t); return s.active && h >= s.open && h < s.close; };
+sim.fair = (s, p) => DZ.PRODUCTS[p].r * (0.7 + 0.3 * DZ.dist(s.district).wealth);
+sim.ambience = s => {
+  if (s._amb != null) return s._amb;
+  let a = 0;
+  for (const it of s.items) a += EQ(it.eq).amb || 0;
+  s._amb = a / (s.w * s.h / 24);
+  return s._amb;
+};
+sim.dispCap = (s, p) => s.items.reduce((n, it) => n + (it.prod === p ? EQ(it.eq).cap : 0), 0);
+sim.dispStock = (s, p) => s.items.reduce((n, it) => n + (it.prod === p ? it.stock : 0), 0);
+sim.storageUsed = s => {
+  let n = 0;
+  for (const p in s.storage) n += s.storage[p];
+  for (const o of s.pending) n += o.q;
+  return n;
+};
+sim.peak = (b, h) => { for (const [a, z, m] of b.peaks) if (h >= a && h < z) return m; return 1; };
+sim.mktMult = s => { let m = 1; for (const c of s.mkt) m *= DZ.MKT[c.k].m; return Math.min(2.6, m); };
+sim.evMult = s => {
+  const ev = st().event;
+  if (!ev) return 1;
+  if (ev.smult) return ev.store === s.id ? ev.smult : 1;
+  if (ev.mult && (!ev.district || ev.district === s.district)) return ev.mult;
+  return 1;
+};
+sim.distMult = did => {
+  const ev = st().event;
+  return ev && ev.mult && !ev.store && (!ev.district || ev.district === did) ? ev.mult : 1;
+};
+sim.prodMult = p => {
+  const S = st(), ev = S.event;
+  let m = 1;
+  if (ev && ev.prods && ev.prods.includes(p)) m *= ev.pmult;
+  if (DZ.COLD.includes(p)) m *= S.weather === 'calor' ? 1.5 : S.weather === 'chuva' ? .7 : 1;
+  return m;
+};
+sim.traffic = (s, tAt) => {
+  const S = st(), d = DZ.dist(s.district), b = DZ.BIZ[s.biz];
+  const t = tAt == null ? S.t : tAt;
+  const h = Math.floor(U.hour(t)), wd = U.wd(t);
+  const base = d.traffic * DZ.SIZES[s.size].tf * s.tmod;
+  const hour = d.curve[h] * sim.peak(b, h) * (wd >= 5 ? d.weekend : 1);
+  const dem = d.demand[s.biz];
+  const rep = .35 + 1.3 * s.rep / 100;
+  const mkt = sim.mktMult(s);
+  const wx = DZ.WEATHER[S.weather].m * ((DZ.WEATHER_BIZ[s.biz] || {})[S.weather] || 1) * ((DZ.WEATHER_DIST[s.district] || {})[S.weather] || 1);
+  const ev = sim.evMult(s);
+  const same = S.stores.filter(o => o !== s && o.biz === s.biz && o.district === s.district).length;
+  const comp = 1 / (1 + .15 * S.districts[s.district].comp[s.biz] + .3 * same);
+  const off = sim.offered(s);
+  let tot = 0, ok = 0;
+  for (const p in b.prods) { tot += b.prods[p]; if (off.has(p)) ok += b.prods[p]; }
+  const variety = ok ? .35 + .65 * ok / tot : 0;
+  return { rate: base * hour * dem * rep * mkt * wx * ev * comp * variety, base, hour, dem, rep, mkt, wx, ev, comp, variety };
+};
+sim.readiness = s => {
+  const S = st();
+  const regs = sim.registers(s);
+  const disp = s.items.filter(i => i.prod);
+  const stocked = disp.some(i => i.stock > 0);
+  const cashier = s.staff.some(e => e.role === 'caixa') || S.player.reg === s.id;
+  return [
+    { ok: regs.length > 0, t: 'Balcão com caixa instalado' },
+    { ok: disp.length > 0, t: 'Pelo menos um expositor com produto' },
+    { ok: stocked, t: 'Produtos nos expositores (compre estoque e reponha)' },
+    { ok: cashier, t: 'Alguém no caixa (contrate ou assuma você)' },
+  ];
+};
+
+/* ---------------- clientes ---------------- */
+const SKIN = ['#f1c7a5', '#e0a77f', '#c68863', '#9a6444', '#6e4630', '#f6d7bd'];
+const HAIR = ['#2b1d14', '#4a3020', '#8b5a2b', '#d9b26f', '#1d1d1d', '#a33b20', '#7d7d7d'];
+const SHIRT = ['#e63946', '#457b9d', '#2a9d8f', '#f4a261', '#8d5fd3', '#ffb703', '#ef476f', '#06d6a0', '#118ab2', '#f78c6b', '#6c757d', '#3d5a80'];
+sim.look = () => ({ skin: U.pick(SKIN), hair: U.pick(HAIR), shirt: U.pick(SHIRT), hs: U.ri(0, 3) });
+
+sim.spawn = s => {
+  const b = DZ.BIZ[s.biz];
+  const off = sim.offered(s);
+  if (!off.size) return;
+  s._ag = s._ag || [];
+  if (s._ag.length >= 40) { s.today.lost++; st().day.lost++; return; }
+  const wts = {};
+  for (const p of off) wts[p] = (b.prods[p] || 1) * sim.prodMult(p);
+  const want = [U.wpick(wts)];
+  let ex = b.extra;
+  while (want.length < Math.min(3, off.size) && Math.random() < ex) {
+    const w2 = {};
+    for (const p in wts) if (!want.includes(p)) w2[p] = wts[p];
+    want.push(U.wpick(w2));
+    ex *= .45;
+  }
+  s._aid = (s._aid || 0) + 1;
+  const left = Math.random() < .5;
+  s._ag.push({
+    id: s._aid, x: left ? -1.2 : s.w + 1.2, y: s.h + 1.3, st: 'enter', want, cart: [], miss: 0, pricey: 0,
+    wait: 0, waitQ: 0, pat: U.rand(6, 11), spd: U.rand(1.5, 2.1), look: sim.look(), face: left ? 1 : -1,
+    browser: Math.random() > b.conv, ph: Math.random() * 6,
+    path: [[s.door, s.h + .8], [s.door, s.h], [s.door, s.h - 1]],
+  });
+};
+sim.next = (s, a) => {
+  while (a.want.length) {
+    const p = a.want[0];
+    const items = s.items.filter(it => it.prod === p);
+    if (!items.length) { a.want.shift(); a.miss++; continue; }
+    const good = items.filter(it => it.stock > 0 && !it.broken);
+    const cand = good.length ? good : items;
+    let best = cand[0], bd = 1e9;
+    for (const it of cand) { const d = Math.abs(it.x - a.x) + Math.abs(it.y - a.y); if (d < bd) { bd = d; best = it; } }
+    a.target = best.id;
+    if (sim.route(s, a, { type: 'item', id: best.id })) { a.st = 'toItem'; return; }
+    a.want.shift(); a.miss++;
+  }
+  if (a.cart.length) sim.toQueue(s, a); else sim.leave(s, a);
+};
+sim.take = (s, a) => {
+  const p = a.want.shift();
+  const it = s.items.find(i => i.id === a.target);
+  a.target = null;
+  if (!it || it.prod !== p) { a.want.unshift(p); a.retries = (a.retries || 0) + 1; if (a.retries > 4) a.want.shift(); return; }
+  if (a.browser) { if (Math.random() < .5) a.bub = { k: 'look', t: 1 }; return; }
+  if (it.broken || it.stock <= 0) { a.miss++; a.bub = { k: 'miss', t: 1.6 }; return; }
+  const price = s.prices[p];
+  const r = price / sim.fair(s, p);
+  const pBuy = r <= 1 ? 1 : U.clamp(1 - (r - 1) * 1.6, 0, 1);
+  if (Math.random() > pBuy) { a.pricey++; a.bub = { k: 'pricey', t: 1.6 }; return; }
+  const q = (DZ.BIZ[s.biz].food && Math.random() < .2 && it.stock >= 2) ? 2 : 1;
+  it.stock -= q;
+  a.cart.push({ p, q, price, r });
+};
+sim.staffCell = (s, r) => {
+  if (r._sc !== undefined) return r._sc;
+  const e = EQ(r.eq);
+  let c = null;
+  for (let x = r.x; x < r.x + e.w && !c; x++) if (sim.free(s, x, r.y - 1)) c = [x, r.y - 1];
+  if (!c) for (const x of [r.x - 1, r.x + e.w]) if (!c && sim.free(s, x, r.y)) c = [x, r.y];
+  r._sc = c;
+  return c;
+};
+sim.spots = (s, r) => {
+  if (r._spots) return r._spots;
+  const sc = sim.staffCell(s, r);
+  const same = (c, d) => d && c[0] === d[0] && c[1] === d[1];
+  const cells = sim.adjCells(s, r).filter(c => !same(c, sc));
+  const front = cells[0];
+  if (!front) return (r._spots = []);
+  let best = [front];
+  for (const [dx, dy] of DIRS) {
+    const run = [front];
+    let x = front[0], y = front[1];
+    for (let i = 0; i < 9; i++) {
+      x += dx; y += dy;
+      if (!sim.free(s, x, y) || (x === s.door && y === s.h - 1) || same([x, y], sc)) break;
+      run.push([x, y]);
+    }
+    if (run.length > best.length) best = run;
+  }
+  return (r._spots = best);
+};
+sim.queueMove = (s, r) => {
+  const q = r._q || [];
+  const spots = sim.spots(s, r);
+  q.forEach((a, i) => {
+    const sp = spots[Math.min(i, spots.length - 1)];
+    if (!sp) return;
+    if (!a.spot || a.spot[0] !== sp[0] || a.spot[1] !== sp[1]) {
+      a.spot = sp;
+      if (!sim.route(s, a, { type: 'cell', x: sp[0], y: sp[1] })) a.path = [[sp[0], sp[1]]];
+    }
+  });
+};
+sim.toQueue = (s, a) => {
+  const regs = sim.registers(s);
+  if (!regs.length) { sim.returnCart(s, a); a.noReg = true; a.bub = { k: 'angry', t: 2 }; sim.leave(s, a); return; }
+  let best = null, bs = 1e9;
+  for (const r of regs) {
+    r._q = r._q || [];
+    const score = r._q.length + (r._staff ? 0 : 50);
+    if (score < bs) { bs = score; best = r; }
+  }
+  best._q.push(a);
+  a.reg = best.id; a.st = 'queue'; a.wait = 0; a.spot = null;
+  sim.queueMove(s, best);
+};
+sim.regTick = (s, r, dt) => {
+  const q = r._q || (r._q = []);
+  if (!r._spots) { sim.spots(s, r); for (const a of q) a.spot = null; sim.queueMove(s, r); }
+  if (!q.length) { r._prog = 0; return; }
+  const a = q[0];
+  if (!r._staff) { a.serving = false; return; }
+  if (a.path && a.path.length) return;
+  a.serving = true;
+  r._prog = (r._prog || 0) + dt * r._staff.speed;
+  const need = .9 + .3 * a.cart.reduce((n, c) => n + c.q, 0);
+  if (r._prog >= need) {
+    r._prog = 0;
+    q.shift();
+    a.serving = false;
+    a.waitQ = a.wait;
+    sim.pay(s, a, r);
+    sim.queueMove(s, r);
+  }
+};
+sim.pay = (s, a, r) => {
+  const S = st();
+  let rev = 0, cogs = 0;
+  for (const c of a.cart) { rev += c.price * c.q; cogs += DZ.PRODUCTS[c.p].c * c.q; }
+  S.cash += rev; S.day.rev += rev; S.day.cogs += cogs;
+  s.today.rev += rev; s.today.cogs += cogs; s.today.served++;
+  S.stats.sales++; S.stats.revenue += rev;
+  a.paid = true;
+  a.friendly = r._staff && r._staff.trait === 'simpatico';
+  sim.fx(s, r.x + EQ(r.eq).w / 2, r.y + .2, '+' + U.money(rev), '#1f9d55');
+  a.bub = { k: 'pay', t: 1.2 };
+  if (DZ.BIZ[s.biz].food && Math.random() < .55) {
+    const seat = sim.findSeat(s, a);
+    if (seat) {
+      a.seat = seat; a.st = 'toSeat';
+      if (sim.route(s, a, { type: 'cell', x: seat.x, y: seat.y })) return;
+      sim.freeSeat(s, a);
+    } else a.noSeat = true;
+  }
+  sim.leave(s, a);
+};
+sim.seatCells = (s, t) => {
+  const c = sim.adjCells(s, t);
+  return c.filter(([, y]) => y === t.y).concat(c.filter(([, y]) => y !== t.y)).slice(0, 2);
+};
+sim.findSeat = (s, a) => {
+  for (const t of s.items) {
+    if (t.eq !== 'mesa') continue;
+    t._occ = t._occ || {};
+    for (const [x, y] of sim.seatCells(s, t)) {
+      const k = x + ',' + y;
+      if (!t._occ[k]) { t._occ[k] = a.id; return { t: t.id, x, y, k, tx: t.x + .5, ty: t.y + .5 }; }
+    }
+  }
+  return null;
+};
+sim.freeSeat = (s, a) => {
+  if (!a.seat) return;
+  const t = s.items.find(i => i.id === a.seat.t);
+  if (t && t._occ) delete t._occ[a.seat.k];
+  a.seat = null;
+};
+sim.leave = (s, a) => {
+  a.st = 'leave';
+  if (a.y >= s.h) { a.path = [[a.x < s.door ? -2 : s.w + 1, s.h + .8]]; return; }
+  if (!sim.route(s, a, { type: 'door' })) a.path = [[s.door, s.h - 1]];
+  const side = Math.random() < .5 ? -2 : s.w + 1;
+  a.path.push([s.door, s.h], [s.door, s.h + .8], [side, s.h + .8]);
+  a.gk = null;
+};
+sim.returnCart = (s, a) => {
+  for (const c of a.cart) s.storage[c.p] = (s.storage[c.p] || 0) + c.q;
+  a.cart = [];
+};
+sim.abandon = (s, a) => {
+  const r = s.items.find(i => i.id === a.reg);
+  if (r && r._q) { const i = r._q.indexOf(a); if (i >= 0) r._q.splice(i, 1); sim.queueMove(s, r); }
+  sim.returnCart(s, a);
+  a.abandon = true;
+  a.bub = { k: 'angry', t: 2 };
+  sim.leave(s, a);
+};
+sim.dropFromQueues = (s, a) => {
+  for (const r of s.items) if (r._q) { const i = r._q.indexOf(a); if (i >= 0) { r._q.splice(i, 1); sim.queueMove(s, r); } }
+};
+sim.updAgent = (s, a, dt) => {
+  if (a.bub) { a.bub.t -= dt; if (a.bub.t <= 0) a.bub = null; }
+  if (a.repath) {
+    a.repath = false;
+    if (a.st === 'leave') { if (a.y < s.h) sim.leave(s, a); }
+    else if (a.st === 'queue') { /* a fila recalcula as posições */ }
+    else if (a.st === 'toSeat') { sim.freeSeat(s, a); sim.leave(s, a); }
+    else if (a.st === 'toItem' || a.st === 'look') { a.st = 'toItem'; if (!sim.route(s, a, a.gk)) sim.next(s, a); }
+  }
+  switch (a.st) {
+    case 'enter': if (sim.walk(a, dt)) sim.next(s, a); break;
+    case 'toItem': if (sim.walk(a, dt)) { a.st = 'look'; a.timer = U.rand(.5, 1.4); } break;
+    case 'look': a.timer -= dt; if (a.timer <= 0) { sim.take(s, a); sim.next(s, a); } break;
+    case 'queue':
+      if (sim.walk(a, dt)) a.wait += dt;
+      if (a.wait > a.pat && !a.serving) sim.abandon(s, a);
+      else if (a.wait > 3 && !a.bub && Math.random() < dt * .3) a.bub = { k: 'wait', t: 1.2 };
+      break;
+    case 'toSeat': if (sim.walk(a, dt)) { a.st = 'sit'; a.timer = U.rand(8, 20); a.seated = true; } break;
+    case 'sit': a.timer -= dt; if (a.timer <= 0) { sim.freeSeat(s, a); sim.leave(s, a); } break;
+    case 'leave': if (sim.walk(a, dt)) a.done = true; break;
+  }
+};
+sim.finish = (s, a) => {
+  const S = st();
+  let sat = 74;
+  if (a.browser && !a.paid) sat = 64;
+  sat -= a.miss * 22 + a.pricey * 8;
+  if (a.paid && a.cart.length) {
+    let r = 0, n = 0;
+    for (const c of a.cart) { r += c.r * c.q; n += c.q; }
+    sat += U.clamp((1 - r / n) * 35, -20, 15);
+  }
+  if (a.waitQ > 2) sat -= Math.min(30, (a.waitQ - 2) * 5);
+  sat -= (100 - s.clean) * .35;
+  sat += Math.min(14, sim.ambience(s) * 2.5);
+  if (a.seated) sat += 6;
+  if (a.noSeat) sat -= 8;
+  if (a.friendly) sat += 5;
+  if (s.biz === 'boutique' && s.items.some(i => i.eq === 'provador')) sat += 6;
+  if (S.weather === 'calor' && !s.items.some(i => i.eq === 'ar')) sat -= 8;
+  if (a.abandon) sat -= 25;
+  if (a.noReg) sat -= 20;
+  sat = U.clamp(sat, 0, 100);
+  s.rep = U.clamp(s.rep + (sat - s.rep) * .035, 0, 100);
+  s.today.satSum += sat; s.today.satN++; s.today.cust++;
+  S.day.cust++; S.stats.customers++;
+  if (!a.paid && !a.browser) { s.today.lost++; S.day.lost++; }
+  const bins = s.items.filter(i => i.eq === 'lixeira').length;
+  s.clean = Math.max(0, s.clean - .25 * (1 - Math.min(.6, bins * .2)));
+};
+sim.fx = (s, x, y, txt, col) => {
+  s._fx = s._fx || [];
+  if (s._fx.length > 24) s._fx.shift();
+  s._fx.push({ x, y, txt, col, t: 0 });
+};
+
+/* ---------------- equipe ---------------- */
+sim.speed = (e, mgr) => (.6 + .2 * e.skill) * (e.trait === 'rapido' ? 1.2 : e.trait === 'distraido' ? .85 : 1) * (mgr ? 1.1 : 1);
+sim.assign = (s, open) => {
+  const S = st();
+  const regs = sim.registers(s);
+  const working = open || (s._ag && s._ag.length > 0);
+  const mgr = s.staff.some(e => e.role === 'gerente' && !e.absent);
+  const pool = [];
+  if (S.player.reg === s.id && !S.player.busy) pool.push({ player: true, speed: 1.2, trait: null });
+  if (working) for (const e of s.staff) if (e.role === 'caixa' && !e.absent) pool.push({ emp: e.id, speed: sim.speed(e, mgr), trait: e.trait });
+  regs.forEach((r, i) => { r._staff = pool[i] || null; });
+  return working;
+};
+sim.restockUnits = (s, units) => {
+  s._ru = Math.min(60, (s._ru || 0) + units);
+  let n = Math.floor(s._ru);
+  if (n <= 0) return;
+  const disp = s.items.filter(i => i.prod && !i.broken && i.stock < EQ(i.eq).cap && (s.storage[i.prod] || 0) > 0);
+  if (!disp.length) return;
+  disp.sort((a, b) => a.stock / EQ(a.eq).cap - b.stock / EQ(b.eq).cap);
+  for (const it of disp) {
+    if (n <= 0) break;
+    const m = Math.min(n, EQ(it.eq).cap - it.stock, s.storage[it.prod]);
+    it.stock += m; s.storage[it.prod] -= m; n -= m; s._ru -= m;
+  }
+};
+sim.fillAll = s => {
+  let moved = 0;
+  for (const it of s.items) {
+    if (!it.prod) continue;
+    const m = Math.min(EQ(it.eq).cap - it.stock, s.storage[it.prod] || 0);
+    if (m > 0) { it.stock += m; s.storage[it.prod] -= m; moved += m; }
+  }
+  return moved;
+};
+sim.randomSpot = (s, role) => {
+  let cells = [];
+  if (role === 'repositor') {
+    const d = s.items.filter(i => i.prod);
+    if (d.length) cells = sim.adjCells(s, U.pick(d));
+  }
+  if (!cells.length) {
+    for (let i = 0; i < 12; i++) {
+      const x = U.ri(0, s.w - 1), y = U.ri(0, s.h - 1);
+      if (sim.free(s, x, y) && !(x === s.door && y === s.h - 1)) { cells = [[x, y]]; break; }
+    }
+  }
+  return cells.length ? U.pick(cells) : null;
+};
+sim.workers = (s, dt, working) => {
+  const S = st();
+  s._wk = s._wk || {};
+  const want = {};
+  if (working) for (const e of s.staff) if (!e.absent) want[e.id] = e;
+  if (S.player.reg === s.id && !S.player.busy) want.me = { role: 'me', hue: -1 };
+  for (const id in s._wk) if (!want[id]) delete s._wk[id];
+  for (const id in want) {
+    const e = want[id];
+    let w = s._wk[id];
+    if (!w) w = s._wk[id] = { x: s.door + .5, y: s.h - .5, path: null, timer: 0, role: e.role, hue: e.hue, face: 1, me: id === 'me' };
+    const reg = s.items.find(r => r._staff && (w.me ? r._staff.player : r._staff.emp === e.id));
+    if (reg) {
+      const c = sim.staffCell(s, reg);
+      if (c) {
+        if (!w.at || w.at[0] !== c[0] || w.at[1] !== c[1]) {
+          w.at = c;
+          const p = sim.bfs(s, U.clamp(Math.floor(w.x), 0, s.w - 1), U.clamp(Math.floor(w.y), 0, s.h - 1), (x, y) => x === c[0] && y === c[1]);
+          w.path = p || [c];
+        }
+      } else { w.x = reg.x + EQ(reg.eq).w / 2; w.y = reg.y + .1; w.path = null; w.at = null; }
+      w.busy = true;
+    } else {
+      w.busy = false;
+      w.timer -= dt;
+      if (w.timer <= 0 && (!w.path || !w.path.length)) {
+        w.timer = U.rand(2, 7);
+        const c = sim.randomSpot(s, w.role);
+        if (c) {
+          w.at = c;
+          w.path = sim.bfs(s, U.clamp(Math.floor(w.x), 0, s.w - 1), U.clamp(Math.floor(w.y), 0, s.h - 1), (x, y) => x === c[0] && y === c[1]) || null;
+        }
+      }
+    }
+    if (w.path && w.path.length) sim.walk(w, dt, 1.8);
+    else w.moving = false;
+  }
+};
+sim.staffWork = (s, dt, open) => {
+  if (!open) return;
+  const mgr = s.staff.some(e => e.role === 'gerente' && !e.absent);
+  for (const e of s.staff) {
+    if (e.absent) continue;
+    const sp = sim.speed(e, mgr);
+    if (e.role === 'repositor') sim.restockUnits(s, (2 + 1.5 * e.skill) * sp * dt);
+    else if (e.role === 'limpeza') s.clean = Math.min(100, s.clean + .3 * sp * dt);
+  }
+};
+
+sim.storeTick = (s, dt) => {
+  const S = st();
+  const open = sim.isOpen(s, S.t);
+  if (open) {
+    s._acc = (s._acc || 0) + sim.traffic(s).rate / 60 * dt;
+    while (s._acc >= 1) { s._acc -= 1; sim.spawn(s); }
+  }
+  const working = sim.assign(s, open);
+  for (const r of s.items) if (EQ(r.eq).kind === 'register') sim.regTick(s, r, dt);
+  const ag = s._ag || [];
+  for (const a of ag) sim.updAgent(s, a, dt);
+  if (ag.some(a => a.done)) {
+    for (const a of ag) if (a.done) { sim.finish(s, a); sim.dropFromQueues(s, a); }
+    s._ag = ag.filter(a => !a.done);
+  }
+  sim.staffWork(s, dt, open);
+  sim.workers(s, dt, working);
+  if (s._fx) { for (const f of s._fx) f.t += dt; s._fx = s._fx.filter(f => f.t < 2.5); }
+};
+
+/* ---------------- jogador ---------------- */
+sim.player = dt => {
+  const S = st(), P = S.player, H = DZ.home();
+  if (P.busy) {
+    if (P.busy.kind === 'sleep') S.energy = Math.min(H.maxE, S.energy + dt * H.maxE / 480);
+    else S.energy -= dt * P.busy.drain;
+    if (S.t >= P.busy.until) {
+      const b = P.busy;
+      P.busy = null;
+      if (b.kind === 'gig') {
+        S.cash += b.pay; S.day.gig += b.pay; S.stats.gigs++; S.stats.gigEarn += b.pay;
+        emit(`${b.label} concluído: +${U.money(b.pay)}`, 'good');
+      } else emit(b.label === 'Cochilando' ? 'Cochilo feito. Energia melhor.' : 'Bom dia! Energia recarregada.', 'good');
+    }
+  } else {
+    let drain = 1.5 / 60;
+    if (P.reg) {
+      const s = DZ.store(P.reg);
+      if (!s) P.reg = null;
+      else if (sim.isOpen(s, S.t) || (s._ag && s._ag.length)) drain += 4.5 / 60;
+    }
+    S.energy -= dt * drain;
+  }
+  if (S.energy <= 0 && !(P.busy && P.busy.kind === 'sleep')) {
+    S.energy = 0;
+    S.cash -= 250; S.day.other += 250;
+    P.reg = null;
+    P.busy = { kind: 'sleep', until: S.t + 600, start: S.t, label: 'Desmaiado de cansaço' };
+    emit('Você desmaiou de cansaço! Conta do hospital: R$ 250. Durma antes de zerar a energia.', 'bad');
+  }
+};
+
+/* ---------------- relógio ---------------- */
+sim.advance = dt => {
+  const S = st();
+  while (dt > 1e-9) {
+    const step = Math.min(dt, .25);
+    dt -= step;
+    const h0 = Math.floor(S.t / 60);
+    S.t += step;
+    const h1 = Math.floor(S.t / 60);
+    sim.player(step);
+    for (const s of S.stores) sim.storeTick(s, step);
+    if (h1 > h0) {
+      const nh = h1 % 24;
+      sim.onHour(nh);
+      if (nh === 0) sim.onDay();
+      sim.hourly();
+    }
+  }
+};
+sim.onHour = h => {
+  const S = st(), ph = (h + 23) % 24;
+  for (const s of S.stores) {
+    if (!s.active || ph < s.open || ph >= s.close) continue;
+    let w = 0;
+    for (const e of s.staff) if (!e.absent) w += e.wage;
+    if (w) { S.cash -= w; S.day.wages += w; s.today.wages += w; }
+  }
+  if (h === 6) sim.deliver();
+  if (h === 21) sim.autoOrder();
+  const ev = S.event;
+  if (ev && ev.at === h && !ev.done) sim.fireEvent(ev);
+};
+sim.deliver = () => {
+  const S = st();
+  const names = [];
+  for (const s of S.stores) {
+    let got = 0;
+    for (const o of s.pending) if (o.at <= S.t + 1) { s.storage[o.p] = (s.storage[o.p] || 0) + o.q; got += o.q; o.q = 0; }
+    s.pending = s.pending.filter(o => o.q > 0);
+    if (got && !s.staff.some(e => e.role === 'repositor')) names.push(s.name);
+  }
+  if (names.length) emit(`Entregas chegaram em ${names.join(', ')}. Reponha os expositores.`, 'info');
+};
+sim.target = (s, p) => s.target[p] != null ? s.target[p] : Math.max(20, Math.round(sim.dispCap(s, p) * 1.5));
+sim.autoOrder = () => {
+  for (const s of st().stores) {
+    if (!s.staff.some(e => e.role === 'gerente' && !e.absent)) continue;
+    let spent = 0;
+    for (const p of sim.offered(s)) {
+      const pend = s.pending.reduce((n, o) => n + (o.p === p ? o.q : 0), 0);
+      const need = sim.target(s, p) - ((s.storage[p] || 0) + sim.dispStock(s, p) + pend);
+      if (need > 0) {
+        const before = st().cash;
+        if (!sim.order(s, p, need, false, true)) spent += before - st().cash;
+      }
+    }
+    if (spent > 0) emit(`Gerente de ${s.name} pediu ${U.money(spent)} em mercadorias para amanhã.`, 'info');
+  }
+};
+sim.hourly = () => {
+  const S = st();
+  const w = DZ.worth();
+  const before = DZ.level().n;
+  if (w > S.peak) S.peak = w;
+  const L = DZ.level();
+  if (L.n > before) emit(`Subiu de nível: ${L.name}! Novos bairros, negócios ou imóveis liberados.`, 'level');
+  for (const g of DZ.GOALS) {
+    if (!S.goals[g.id] && g.ok(S)) { S.goals[g.id] = U.day(S.t); emit(`Meta concluída: ${g.t}`, 'goal'); }
+  }
+  if (!S.won && S.peak >= 1000000) { S.won = true; if (DZ.onWin) DZ.onWin(); }
+};
+sim.onDay = () => {
+  const S = st(), d = S.day;
+  const profit = d.rev + d.gig - d.cogs - d.wages - d.rent - d.mkt - d.other;
+  S.history.push({ d: U.day(S.t) - 1, rev: d.rev, profit, worth: Math.round(DZ.worth()) });
+  if (S.history.length > 60) S.history.shift();
+  S.stats.bestDay = Math.max(S.stats.bestDay, profit);
+  S.week.profit += profit;
+  S.yday = d;
+  S.day = DZ.blankDay();
+  for (const s of S.stores) {
+    const t = s.today;
+    s.hist = s.hist || [];
+    s.hist.push({ rev: t.rev, profit: t.rev - t.cogs - t.wages, cust: t.cust, sat: t.satN ? t.satSum / t.satN : null });
+    if (s.hist.length > 14) s.hist.shift();
+    s.yday = t;
+    s.today = DZ.blankToday();
+    if (s.staff.some(e => e.role === 'limpeza')) s.clean = Math.min(100, s.clean + 40);
+    for (const m of s.mkt) m.days--;
+    s.mkt = s.mkt.filter(m => m.days > 0);
+    for (const m of s.mkt) { const c = DZ.MKT[m.k].cost; S.cash -= c; S.day.mkt += c; }
+    const absent = [];
+    for (const e of s.staff) { e.absent = e.trait !== 'pontual' && Math.random() < .04; if (e.absent) absent.push(e.name); }
+    if (absent.length) emit(`${absent.join(' e ')} faltou hoje em ${s.name}.`, 'bad');
+  }
+  if (S.cash < 0) { const i = -S.cash * .01; S.cash -= i; S.day.other += i; emit('Saldo negativo: o banco cobrou juros de cheque especial.', 'bad'); }
+  S.weather = U.wpick({ sol: 45, nublado: 25, chuva: 18, calor: 12 });
+  sim.rollEvent();
+  sim.refreshCandidates();
+  if (U.wd(S.t) === 0) sim.onWeek();
+  if (DZ.onNewDay) DZ.onNewDay();
+};
+sim.onWeek = () => {
+  const S = st();
+  let rent = 0;
+  for (const s of S.stores) if (!s.owned) rent += s.rent;
+  const home = DZ.home().rent;
+  const interest = S.debt * .012;
+  const tax = Math.max(0, S.week.profit) * .1;
+  S.cash -= rent + home + interest + tax;
+  S.day.rent += rent;
+  S.day.other += home + interest + tax;
+  S.week.profit = 0;
+  sim.refreshListings(false);
+  emit(`Contas da semana: aluguéis ${U.money(rent)}, moradia ${U.money(home)}, juros ${U.money(interest)}, impostos ${U.money(tax)}.`, 'info');
+};
+sim.rollEvent = () => {
+  const S = st();
+  S.event = null;
+  if (U.day(S.t) < 3 || Math.random() > .45) return;
+  const pool = DZ.EVENTS.filter(e => !e.store || S.stores.length > 0);
+  const wts = {};
+  pool.forEach((e, i) => { wts[i] = e.w; });
+  const E = pool[+U.wpick(wts)];
+  const ev = { id: E.id, t: E.t, d: E.d, mult: E.mult, district: E.district, prods: E.prods, pmult: E.pmult, at: E.at, smult: E.smult, bad: !!E.bad };
+  if (E.store) { const s = U.pick(S.stores); ev.store = s.id; ev.d = ev.d.replace('{loja}', s.name); }
+  if (E.id === 'promo') {
+    const prods = [...new Set(S.stores.flatMap(s => Object.keys(DZ.BIZ[s.biz].prods)))];
+    ev.prod = U.pick(prods);
+    ev.d = ev.d.replace('{produto}', DZ.PRODUCTS[ev.prod].n);
+  }
+  if (E.id === 'quebra') {
+    const s = DZ.store(ev.store);
+    const c = s.items.filter(i => EQ(i.eq).kind === 'display' && !i.broken && EQ(i.eq).p >= 600);
+    if (!c.length) return;
+    const it = U.pick(c);
+    it.broken = true;
+    ev.d = `${EQ(it.eq).n} de ${s.name} quebrou. Conserte na aba Montar.`;
+  }
+  S.event = ev;
+  emit(ev.t + ': ' + ev.d, ev.bad ? 'bad' : 'info');
+};
+sim.fireEvent = ev => {
+  const S = st();
+  ev.done = true;
+  const s = DZ.store(ev.store);
+  if (!s) return;
+  if (ev.id === 'fiscal') {
+    if (s.clean < 60) {
+      const fine = 400 * (['P', 'M', 'G', 'X'].indexOf(s.size) + 1);
+      S.cash -= fine; S.day.other += fine; s.rep = Math.max(0, s.rep - 5);
+      emit(`Vigilância sanitária multou ${s.name} em ${U.money(fine)}: loja suja.`, 'bad');
+    } else { s.rep = Math.min(100, s.rep + 4); emit(`${s.name} passou na fiscalização com louvor. Reputação +4.`, 'good'); }
+  } else if (ev.id === 'critico') {
+    const sat = s.today.satN ? s.today.satSum / s.today.satN : s.rep;
+    const delta = Math.round((sat - 55) * .4);
+    s.rep = U.clamp(s.rep + delta, 0, 100);
+    emit(delta >= 0 ? `O crítico elogiou ${s.name}! Reputação +${delta}.` : `O crítico detonou ${s.name}. Reputação ${delta}.`, delta >= 0 ? 'good' : 'bad');
+  }
+};
+
+/* ---------------- mercado imobiliário e candidatos ---------------- */
+sim.makeListing = (d, size) => {
+  const S = st();
+  size = size || U.wpick({ P: 3, M: 2.2, G: 1.3, X: .7 });
+  const tmod = Math.round(U.rand(.85, 1.25) * 100) / 100;
+  const rent = Math.round(DZ.SIZES[size].rent * d.rent * (.6 + .4 * tmod) * U.rand(.92, 1.08) / 10) * 10;
+  return { id: S.nid++, size, tmod, rent };
+};
+sim.refreshListings = all => {
+  const S = st();
+  for (const d of DZ.DISTRICTS) {
+    const D = S.districts[d.id];
+    D.listings = all ? [] : D.listings.filter(() => Math.random() < .5);
+    if (!D.listings.some(l => l.size === 'P')) D.listings.push(sim.makeListing(d, 'P'));
+    while (D.listings.length < 4) D.listings.push(sim.makeListing(d));
+    D.listings.sort((a, b) => a.rent - b.rent);
+  }
+};
+sim.makeCand = () => {
+  const S = st();
+  const role = U.wpick({ caixa: 4, repositor: 2, limpeza: 2, gerente: 1.2 });
+  const skill = U.wpick({ 1: 2, 2: 3, 3: 3, 4: 2, 5: 1 }) | 0;
+  const trait = Math.random() < .6 ? U.pick(Object.keys(DZ.TRAITS)) : null;
+  let wage = DZ.ROLES[role].wage * (.75 + .12 * skill) * U.rand(.92, 1.08);
+  if (trait === 'economico') wage *= .85;
+  return { id: S.nid++, name: U.pick(DZ.FIRST) + ' ' + U.pick(DZ.LAST), role, skill: +skill, trait, wage: Math.round(wage * 2) / 2, hue: U.ri(0, 359) };
+};
+sim.refreshCandidates = () => {
+  const S = st();
+  S.candidates = [];
+  for (let i = 0; i < 6; i++) S.candidates.push(sim.makeCand());
+  if (!S.candidates.some(c => c.role === 'caixa')) S.candidates[0] = Object.assign(sim.makeCand(), { role: 'caixa' });
+};
+
+/* ---------------- ações do jogador (retornam texto de erro ou nada) ---------------- */
+const lvl = () => DZ.level().n;
+sim.rent = (did, lid, biz, name) => {
+  const S = st(), d = DZ.dist(did);
+  const L = S.districts[did].listings.find(l => l.id === lid);
+  if (!L) return 'Esse ponto não está mais disponível.';
+  if (lvl() < d.lvl) return `${d.n} libera no nível ${d.lvl}.`;
+  if (lvl() < DZ.SIZES[L.size].lvl) return `Imóveis ${DZ.SIZES[L.size].n.toLowerCase()}s liberam no nível ${DZ.SIZES[L.size].lvl}.`;
+  if (lvl() < DZ.BIZ[biz].lvl) return `${DZ.BIZ[biz].n} libera no nível ${DZ.BIZ[biz].lvl}.`;
+  const cost = L.rent * 2;
+  if (S.cash < cost) return `Você precisa de ${U.money(cost)} (caução + primeira semana).`;
+  S.cash -= cost; S.day.rent += L.rent;
+  const sz = DZ.SIZES[L.size];
+  const s = {
+    id: S.nid++, name: (name || '').trim().slice(0, 28) || U.pick(DZ.BIZ[biz].names), biz, district: did, size: L.size,
+    w: sz.w, h: sz.h, door: Math.floor(sz.w / 2), rent: L.rent, tmod: L.tmod, deposit: L.rent, owned: false,
+    price: Math.round(L.rent * 80 / 100) * 100, items: [], storage: {}, prices: {}, target: {}, staff: [],
+    open: 8, close: 20, active: false, rep: 50, clean: 100, mkt: [], pending: [], today: DZ.blankToday(), since: U.day(S.t),
+  };
+  for (const p in DZ.BIZ[biz].prods) s.prices[p] = Math.max(.5, Math.round(sim.fair(s, p) * 2) / 2);
+  S.stores.push(s);
+  S.districts[did].listings = S.districts[did].listings.filter(l => l !== L);
+  return s;
+};
+sim.buyProperty = s => {
+  const S = st();
+  if (s.owned) return 'O imóvel já é seu.';
+  if (S.cash < s.price) return `O imóvel custa ${U.money(s.price)}.`;
+  S.cash -= s.price - s.deposit;
+  s.deposit = 0; s.owned = true;
+  S.stats.bought++;
+  return null;
+};
+sim.closeStore = s => {
+  const S = st();
+  let back = 0;
+  for (const it of s.items) { back += EQ(it.eq).p * .5; if (it.prod) back += it.stock * DZ.PRODUCTS[it.prod].c * .5; }
+  for (const p in s.storage) back += s.storage[p] * DZ.PRODUCTS[p].c * .5;
+  back += s.owned ? s.price * .9 : s.deposit;
+  S.cash += back;
+  if (S.player.reg === s.id) S.player.reg = null;
+  S.stores = S.stores.filter(o => o !== s);
+  if (S.sel === s.id) { S.view = 'city'; S.sel = null; S.tab = 'imoveis'; }
+  return back;
+};
+sim.place = (s, eq, x, y) => {
+  const S = st(), e = EQ(eq);
+  if (S.cash < e.p) return 'Dinheiro insuficiente.';
+  const why = sim.canPlace(s, eq, x, y);
+  if (why) return why;
+  S.cash -= e.p;
+  const it = { id: S.nid++, eq, x, y, stock: 0, prod: null, broken: false };
+  if (e.kind === 'display') {
+    const opts = e.holds.filter(p => DZ.BIZ[s.biz].prods[p]);
+    opts.sort((a, b) => sim.dispCap(s, a) - sim.dispCap(s, b));
+    it.prod = opts[0] || null;
+  }
+  s.items.push(it);
+  sim.dirty(s);
+  return null;
+};
+sim.move = (s, it, x, y) => {
+  const why = sim.canPlace(s, it.eq, x, y, it.id);
+  if (why) return why;
+  it.x = x; it.y = y;
+  sim.dirty(s);
+  return null;
+};
+sim.sell = (s, it) => {
+  const S = st();
+  if (it.prod && it.stock) s.storage[it.prod] = (s.storage[it.prod] || 0) + it.stock;
+  S.cash += EQ(it.eq).p * .5;
+  s.items = s.items.filter(i => i !== it);
+  for (const a of s._ag || []) if (a.reg === it.id && a.st === 'queue') { a.reg = null; sim.toQueue(s, a); }
+  sim.dirty(s);
+};
+sim.assignProd = (s, it, p) => {
+  if (it.prod === p) return;
+  if (it.prod && it.stock) s.storage[it.prod] = (s.storage[it.prod] || 0) + it.stock;
+  it.stock = 0; it.prod = p;
+  sim.dirty(s);
+};
+sim.repair = (s, it) => {
+  const S = st(), c = Math.round(EQ(it.eq).p * .15);
+  if (S.cash < c) return `O conserto custa ${U.money(c)}.`;
+  S.cash -= c; S.day.other += c; it.broken = false;
+  return null;
+};
+sim.unitCost = (s, p) => {
+  const S = st();
+  let c = DZ.PRODUCTS[p].c;
+  if (S.event && S.event.id === 'promo' && S.event.prod === p) c *= .7;
+  const g = s.staff.find(e => e.role === 'gerente');
+  if (g) c *= 1 - (g.skill - 1) * .015;
+  return c;
+};
+sim.order = (s, p, q, express, silent) => {
+  const S = st();
+  q = Math.floor(q);
+  if (!(q > 0)) return 'Quantidade inválida.';
+  const free = DZ.SIZES[s.size].cap - sim.storageUsed(s);
+  if (free <= 0) return 'O depósito está cheio.';
+  if (q > free) { q = free; if (!silent) emit(`Depósito quase cheio: pedido ajustado para ${q} un.`, 'info'); }
+  const unit = sim.unitCost(s, p);
+  const cost = unit * q * (express ? 1.3 : 1);
+  if (S.cash < cost) return `Faltam ${U.money(cost - S.cash)} para esse pedido.`;
+  S.cash -= cost;
+  if (express) { s.storage[p] = (s.storage[p] || 0) + q; S.day.other += cost - unit * q; }
+  else {
+    const day0 = Math.floor(S.t / 1440) * 1440;
+    const at = (S.t % 1440) < 360 ? day0 + 360 : day0 + 1440 + 360;
+    s.pending.push({ p, q, at });
+  }
+  return null;
+};
+sim.setPrice = (s, p, v) => { v = Math.round(+v * 100) / 100; if (v > 0 && v < 100000) s.prices[p] = v; };
+sim.maxStaff = s => ({ P: 4, M: 6, G: 9, X: 12 })[s.size];
+sim.hire = (cid, s) => {
+  const S = st(), c = S.candidates.find(x => x.id === cid);
+  if (!c) return 'Esse candidato já foi embora.';
+  if (c.role === 'gerente' && s.staff.some(e => e.role === 'gerente')) return 'Essa loja já tem gerente.';
+  if (s.staff.length >= sim.maxStaff(s)) return 'Equipe completa para o tamanho desta loja.';
+  S.candidates = S.candidates.filter(x => x !== c);
+  s.staff.push(Object.assign({}, c, { since: U.day(S.t), absent: false }));
+  S.stats.hires++;
+  return null;
+};
+sim.fire = (s, id) => {
+  const S = st(), e = s.staff.find(x => x.id === id);
+  if (!e) return;
+  const fee = e.wage * 8;
+  S.cash -= fee; S.day.other += fee;
+  s.staff = s.staff.filter(x => x !== e);
+  if (s._wk) delete s._wk[id];
+  return null;
+};
+sim.campaign = (s, k, days) => {
+  const S = st(), M = DZ.MKT[k];
+  if (lvl() < M.lvl) return `Libera no nível ${M.lvl}.`;
+  const ex = s.mkt.find(m => m.k === k);
+  if (ex) { ex.days += days; return null; }
+  if (S.cash < M.cost) return 'Dinheiro insuficiente.';
+  S.cash -= M.cost; S.day.mkt += M.cost;
+  s.mkt.push({ k, days });
+  return null;
+};
+sim.gig = id => {
+  const S = st(), g = DZ.GIGS.find(x => x.id === id), P = S.player;
+  if (P.busy) return 'Você já está ocupado.';
+  const h = U.hour(S.t);
+  if (h < g.from || h >= g.to) return `Esse bico só aparece entre ${g.from}h e ${g.to}h.`;
+  if (S.energy < g.e + 2) return 'Você está cansado demais. Durma um pouco.';
+  P.reg = null;
+  P.busy = { kind: 'gig', id, until: S.t + g.h * 60, start: S.t, label: g.n, drain: g.e / (g.h * 60), pay: g.pay };
+  return null;
+};
+sim.sleep = () => {
+  const S = st(), P = S.player;
+  if (P.busy) return 'Você está ocupado.';
+  const h = U.hour(S.t);
+  const night = h >= 18 || h < 5;
+  const dur = night ? (((24 - h + 7) % 24) || 24) * 60 : 180;
+  P.reg = null;
+  P.busy = { kind: 'sleep', until: Math.round(S.t + dur), start: S.t, label: night ? 'Dormindo' : 'Cochilando' };
+  return null;
+};
+sim.moveHome = id => {
+  const S = st(), H = DZ.HOMES.find(x => x.id === id);
+  if (lvl() < H.lvl) return `Libera no nível ${H.lvl}.`;
+  if (S.cash < H.rent) return `A primeira semana custa ${U.money(H.rent)}.`;
+  S.cash -= H.rent; S.day.other += H.rent;
+  S.player.home = id;
+  S.energy = Math.min(S.energy, H.maxE);
+  return null;
+};
+sim.creditLimit = () => Math.max(5000, Math.floor((DZ.worth() + st().debt) * .5 / 1000) * 1000);
+sim.loan = v => {
+  const S = st();
+  if (S.debt + v > sim.creditLimit()) return 'O banco não libera esse valor agora.';
+  S.debt += v; S.cash += v;
+  return null;
+};
+sim.repay = v => {
+  const S = st();
+  v = Math.min(v, S.debt, Math.max(0, S.cash));
+  if (v <= 0) return 'Sem saldo para pagar.';
+  S.debt -= v; S.cash -= v;
+  return null;
+};
+sim.restockNow = s => {
+  const S = st();
+  if (S.player.busy) return 'Você está ocupado.';
+  if (S.energy < 5) return 'Sem energia.';
+  const n = sim.fillAll(s);
+  if (!n) return 'Nada para repor: compre estoque na aba Estoque.';
+  S.energy -= 4;
+  return null;
+};
+sim.cleanNow = s => {
+  const S = st();
+  if (S.player.busy) return 'Você está ocupado.';
+  if (S.energy < 9) return 'Sem energia.';
+  if (s.clean >= 98) return 'A loja já está limpa.';
+  S.energy -= 8;
+  s.clean = Math.min(100, s.clean + 45);
+  return null;
+};
+sim.work = s => {
+  const S = st();
+  if (S.player.busy) return 'Você está ocupado agora.';
+  if (!sim.registers(s).length) return 'Instale um balcão com caixa primeiro.';
+  S.player.reg = s.id;
+  return null;
+};
+})();

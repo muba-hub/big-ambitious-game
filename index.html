@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Do Zero ao Império</title>
+<meta name="claude:search" content="Jogo de simulação de negócios em que você começa com pouco dinheiro numa cidade fictícia, aluga pontos comerciais, monta lojas em vista de cima, compra estoque, define preços, contrata funcionários e cresce até virar magnata. Clientes animados entram, compram e pagam no caixa; a cidade tem ciclo de dia e noite. Tycoon, simulador de empresa, gerenciamento de lojas.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><b>Do Zero ao Império</b><span id="lvl">Sonhador</span></div>
+  <div class="clock"><b id="clk-time">07:00</b><span><span id="clk-day">Dia 1 · Seg</span> · <span id="wx">Ensolarado</span></span></div>
+  <div id="speed" class="speed" role="group" aria-label="Velocidade do tempo">
+    <button data-a="speed" data-s="0" aria-label="Pausar" title="Pausar (espaço)"><span class="pause"></span></button>
+    <button data-a="speed" data-s="1" title="Velocidade normal (1)">1×</button>
+    <button data-a="speed" data-s="2" title="Rápido (2)">3×</button>
+    <button data-a="speed" data-s="3" title="Muito rápido (3)">8×</button>
+  </div>
+  <div class="kpi"><span>Caixa</span><b id="cash">R$ 3.000</b></div>
+  <div class="kpi energy"><span>Energia <b id="energy-num">100</b></span><div class="meter"><i id="energy-bar"></i></div></div>
+  <div class="kpi"><span>Patrimônio</span><b id="worth">R$ 3.000</b></div>
+  <button class="menu" data-a="menu">Menu</button>
+</header>
+<div class="awning" aria-hidden="true"></div>
+<div id="ticker" class="ticker">Carregando Porto Celeste…</div>
+<main class="layout">
+  <section class="stage">
+    <nav id="views" class="chips scroll" aria-label="Lugares"></nav>
+    <div class="cvwrap">
+      <canvas id="cv" aria-label="Vista do jogo"></canvas>
+      <div id="hint" class="hint"></div>
+      <div id="busy" class="busy hidden"></div>
+    </div>
+  </section>
+  <aside class="panel">
+    <nav id="tabs" class="tabs scroll" aria-label="Painéis"></nav>
+    <div id="pane" class="pane"></div>
+  </aside>
+</main>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="modal" class="modal hidden"><div class="dlg" role="dialog" aria-modal="true"><div id="dlg-body"></div></div></div>
+<script src="js/data.js"></script>
+<script src="js/core.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
