@@ -712,7 +712,7 @@ P.equipe = s => {
   const hours = Math.max(0, s.close - s.open);
   const daily = s.staff.reduce((n, e) => n + e.wage * hours, 0);
   const staff = s.staff.map(e => `<li class="li emp"><div><b>${esc(e.name)}</b><small>${esc(DZ.ROLES[e.role].n)} · ${'★'.repeat(e.skill)}${'☆'.repeat(5 - e.skill)}${e.trait ? ' · ' + esc(DZ.TRAITS[e.trait].n) : ''}${e.absent ? ' · <span class="neg">faltou hoje</span>' : e.sub ? ' · faltou hoje, temporário do RH no lugar' : ''}${sim.absCount(e) ? ` · ${sim.absCount(e)} ${sim.absCount(e) > 1 ? 'faltas' : 'falta'} em 14 dias` : ''}</small></div>
-    <div class="end"><span>${M(e.wage)}/h</span><button class="btn small ghost" data-a="fire" data-id="${e.id}">Demitir</button></div></li>`).join('');
+    <div class="end"><span>${M(e.wage)}/h</span>${st.hr && e.role !== 'gerente' ? `<button class="btn small ghost" data-a="hrSwap" data-id="${e.id}" title="O RH demite e contrata outra pessoa para a mesma função">Trocar</button>` : ''}<button class="btn small ghost" data-a="fire" data-id="${e.id}">Demitir</button></div></li>`).join('');
   const regs = sim.registers(s).length;
   const cashiers = s.staff.filter(e => e.role === 'caixa').length;
   const cover = UI.coverCard(s);
@@ -734,7 +734,7 @@ P.equipe = s => {
 /* RH do grupo: aparece na aba Equipe de todas as lojas */
 UI.hrCard = () => {
   const st = S(), hr = st.hr, n = st.stores.length;
-  const what = `cobre as faltas com temporários da agência (custam ${String(sim.TEMP_X).replace('.', ',')}× o salário de quem faltou, que não recebe), contrata quando falta gente numa loja por 2 dias seguidos e troca quem falta demais ou atendente que fica parado`;
+  const what = `cobre as faltas com temporários da agência (custam ${String(sim.TEMP_X).replace('.', ',')}× o salário de quem faltou, que não recebe), contrata quando falta gente numa loja e troca quem falta demais. Se você quiser, também demite atendente que sobra`;
   if (!hr) return `<section class="card"><div class="row"><h3>RH do grupo</h3><b>${M(sim.HR_WAGE)}/dia</b></div>
     <p class="small">Um RH para todas as lojas: ${what}. Também pode faltar.</p>
     ${n < sim.HR_MIN ? `<p class="small mute">Libera com ${sim.HR_MIN} lojas (você tem ${n}).</p>`
@@ -745,7 +745,7 @@ UI.hrCard = () => {
   const log = hr.log.slice(0, 5).map(l => `<li class="li"><span class="small"><b>Dia ${l.d}:</b> ${esc(l.t)}</span></li>`).join('');
   return `<section class="card"><div class="row"><h3>RH do grupo</h3><b>${M(sim.HR_WAGE)}/dia</b></div>
     <p class="small"><b>${esc(hr.name)}</b> cuida das ${n} lojas: ${what}. ${now}</p>
-    <div class="opts">${opt('cover', 'Cobrir faltas com temporários')}${opt('hire', 'Contratar quando faltar gente numa loja')}${opt('fire', 'Trocar quem falta demais e demitir atendente parado')}</div>
+    <div class="opts">${opt('cover', 'Cobrir faltas com temporários')}${opt('hire', 'Contratar quando faltar gente numa loja')}${opt('swap', 'Trocar quem falta demais')}${opt('trim', 'Demitir atendente que sobra (sem pôr outro no lugar)')}</div>
     ${log ? `<p class="small mute" style="margin:10px 0 0">Últimas ações</p><ul class="list tight">${log}</ul>` : ''}
     <div class="btns"><button class="btn small ghost" data-a="hrFire">Demitir RH</button></div></section>`;
 };
@@ -814,6 +814,7 @@ UI.clickCity = did => {
 
 const A = {
   tab: d => { S().tab = d.t; UI.render(true); $('pane').scrollTop = 0; },
+  hrSwap: d => { const s = cur(); UI.toast(sim.hrSwap(s, +d.id), 'bad'); UI.render(true); },
   hrHire: () => { UI.toast(sim.hireHR(), 'bad'); if (S().hr) UI.toast(`${S().hr.name} é o RH do grupo.`, 'good'); UI.render(true); },
   hrFire: () => UI.modal(`<h2>Demitir ${esc(S().hr.name)}, do RH?</h2><p>Custa ${M(sim.HR_WAGE)} (um dia de salário). As faltas, contratações e trocas voltam a ficar com você.</p>
       <div class="btns"><button class="btn" data-a="closeModal">Manter</button><button class="btn danger" data-a="hrFireOk">Demitir</button></div>`),

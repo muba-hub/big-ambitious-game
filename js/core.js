@@ -103,7 +103,12 @@ DZ.migrate = S => {
     for (const e of s.staff) if (e.absP == null) e.absP = e.trait === 'pontual' ? 0 : Math.round((.01 + Math.random() * .06) * 1000) / 1000;
   }
   for (const c of S.candidates) if (c.absP == null) c.absP = c.trait === 'pontual' ? 0 : Math.round((.01 + Math.random() * .06) * 1000) / 1000;
-  if (S.hr) S.hr = Object.assign({ absP: .04, absent: false, log: [] }, S.hr, { opts: Object.assign({ cover: true, hire: true, fire: true }, S.hr.opts || {}) });
+  if (S.hr) {
+    const o = S.hr.opts || {};
+    // a opção antiga "fire" (trocar faltosos e demitir sobra) virou duas; demitir sobra agora começa desligado
+    if (o.fire !== undefined) { o.swap = o.fire; o.trim = false; delete o.fire; }
+    S.hr = Object.assign({ absP: .04, absent: false, log: [] }, S.hr, { opts: Object.assign({ cover: true, hire: true, swap: true, trim: false }, o) });
+  }
   if (S.view === 'store' && !S.stores.some(s => s.id === S.sel)) S.view = 'city';
   if (!S.nyc) DZ.toNYC(S);
   return S;

@@ -51,8 +51,10 @@ a cada 30 s e ao fechar a aba).
   aplica com um toque.
 - **RH do grupo** (libera com 4 lojas, US$ 300 por dia): cobre as faltas com temporários da
   agência (1,5× o salário de quem faltou), contrata quando uma loja precisa de gente por 2 dias
-  seguidos (fila, expositores vazios, sujeira), troca quem falta 3 vezes ou mais em 14 dias e
-  demite atendente que sobra. Cada função pode ser desligada. Cada funcionário tem a própria
+  seguidos (fila, expositores vazios, sujeira) ou na hora se a loja ficar sem atendente, troca
+  quem falta 3 vezes ou mais em 14 dias e troca qualquer funcionário quando você pede (botão
+  Trocar). Demitir atendente que sobra é opcional e começa desligado; se a fila voltar depois, ele
+  recontrata no dia seguinte. Cada função pode ser desligada. Cada funcionário tem a própria
   frequência de faltas (média de 4% por dia); o histórico aparece na aba Equipe.
 - **Resumo do dia** (aba Resumo): lucro de cada loja no fim do dia, da mais lucrativa para a
   menos, com vendas, margem, clientes e ocorrências (faltas, produtos que acabaram, desistências

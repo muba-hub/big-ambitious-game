@@ -1259,7 +1259,7 @@ sim.hireHR = () => {
   const S = st();
   if (S.hr) return 'O grupo já tem RH.';
   if (S.stores.length < sim.HR_MIN) return `O RH libera com ${sim.HR_MIN} lojas.`;
-  S.hr = { name: U.pick(DZ.FIRST) + ' ' + U.pick(DZ.LAST), since: U.day(S.t), absP: .04, absent: false, hue: U.ri(0, 359), opts: { cover: true, hire: true, fire: true }, log: [] };
+  S.hr = { name: U.pick(DZ.FIRST) + ' ' + U.pick(DZ.LAST), since: U.day(S.t), absP: .04, absent: false, hue: U.ri(0, 359), opts: { cover: true, hire: true, swap: true, trim: false }, log: [] };
   // começa já cobrindo as faltas de hoje
   sim.hrCover(S.stores.flatMap(s => s.staff.filter(e => e.absent).map(e => [s, e])));
   return null;
@@ -1300,15 +1300,24 @@ sim.hrCover = list => {
     hrLog(`${andL(cov.map(([s, e]) => `${e.name} (${s.name})`))} ${cov.length > 1 ? 'faltaram' : 'faltou'} hoje. ${hr.name}, do RH, chamou ${cov.length > 1 ? cov.length + ' temporários' : 'um temporário'} da agência: uns ${usd(extra)} a mais em salários hoje.`, 'info');
   }
 };
+const hrHire = (s, r, why) => {
+  const S = st(), hr = S.hr;
+  if (s.staff.length >= sim.maxStaff(s) || S.cash < 1000) return false;
+  const c = sim.hrPick(r);
+  if (!c || sim.hire(c.id, s)) return false;
+  hrLog(`${hr.name}, do RH, contratou ${c.name} (${DZ.ROLES[r].n.toLowerCase()}, ${U.money(c.wage)}/h) para ${s.name}: ${why}.`);
+  return true;
+};
 sim.hrManage = () => {
   const S = st(), hr = S.hr;
   if (!hr || hr.absent) return;
   const day = U.day(S.t);
   for (const s of S.stores.slice()) {
     if (!s.active) continue;
-    s.hrSeen = s.hrSeen || {}; s.hrFired = s.hrFired || {};
-    if (hr.opts.fire) {
-      // quem falta demais: 3 faltas ou mais em 14 dias, trocado por alguém melhor (o gerente fica fora: é decisão sua)
+    s.hrSeen = s.hrSeen || {};
+    const cs = s.staff.filter(e => e.role === 'caixa'), last = (s.hist || [])[(s.hist || []).length - 1];
+    if (hr.opts.swap) {
+      // quem falta demais: 3 faltas ou mais em 14 dias, trocado na hora por alguém que falta menos (o gerente fica fora: é decisão sua)
       for (const e of s.staff.slice()) {
         if (e.role === 'gerente' || day - (e.since || 0) < 7) continue;
         const n = sim.absCount(e);
@@ -1319,35 +1328,54 @@ sim.hrManage = () => {
         sim.hire(c.id, s);
         hrLog(`${hr.name}, do RH, trocou ${e.name} (${DZ.ROLES[e.role].n.toLowerCase()}, faltou ${n} vezes em 14 dias) por ${c.name} em ${s.name}. A demissão custou ${usd(e.wage * 8)}.`);
       }
-      /* atendente sobrando: com 2 ou mais, se nos últimos 3 dias (sem faltas e sem fila) os outros dariam
-         conta do caixa de todos ficando ocupados menos de 60% na hora de mais movimento */
-      const H = (s.hist || []).slice(-3), cs = s.staff.filter(e => e.role === 'caixa'), k = cs.length;
-      if (H.length === 3 && k >= 2 && H.every(h => h.busyH && !(h.absR && h.absR.caixa) && (h.aband || 0) < 2)) {
-        const use = Math.max(...H.map(h => Math.max(0, ...Object.values(h.busyH)) / ((k - 1) * 60)));
-        const mine = e => H.reduce((n, h) => n + (h.busy[e.id] || 0), 0);
-        const idle = cs.filter(e => day - (e.since || 0) >= 7).sort((a, b) => mine(a) - mine(b))[0];
-        if (idle && use < .6) {
-          sim.fire(s, idle.id);
-          s.hrFired.caixa = day;
-          hrLog(`${hr.name}, do RH, demitiu ${idle.name} em ${s.name}: sobrava atendente (mesmo na hora de mais movimento, os outros ficariam ocupados só ${Math.round(use * 100)}% do tempo). Economia de uns ${usd(idle.wage * Math.max(0, s.close - s.open))} por dia; a demissão custou ${usd(idle.wage * 8)}.`);
-        }
-      }
     }
     if (hr.opts.hire) {
+      // loja aberta sem nenhum atendente (e sem você no caixa) não vende: contrata na hora
+      if (!cs.length && S.player.reg !== s.id && hrHire(s, 'caixa', 'a loja estava sem nenhum atendente')) continue;
+      // depois de uma demissão por sobra, se a fila voltou (num dia sem faltas), recontrata na hora e não demite de novo por 30 dias
+      const tr = s.hrTrim;
+      if (tr && day - tr.day <= 30 && last && last.d >= tr.day && !(last.absR && last.absR.caixa) && ((last.aband || 0) >= 2 || last.wq > 3.5)) {
+        if (hrHire(s, 'caixa', `depois que ${tr.name} saiu, a fila voltou (${last.aband || 0} clientes desistiram ontem)`)) { s.hrTrim = null; s.hrKeep = day + 30; }
+      }
       // contrata quando a análise da loja pede gente por 2 dias seguidos
       const need = new Set(sim.adviceAll(s).filter(a => a.act === 'hire' && a.role !== 'gerente').map(a => a.role));
       for (const r of ['caixa', 'repositor', 'limpeza']) {
         if (!need.has(r)) { delete s.hrSeen[r]; continue; }
         s.hrSeen[r] = (s.hrSeen[r] || 0) + 1;
-        if (s.hrSeen[r] < 2 || (s.hrFired[r] && day - s.hrFired[r] < 7) || s.staff.length >= sim.maxStaff(s) || S.cash < 1000) continue;
-        const c = sim.hrPick(r);
-        if (!c || sim.hire(c.id, s)) continue;
-        delete s.hrSeen[r];
+        if (s.hrSeen[r] < 2) continue;
         const why = { caixa: 'a fila estava longa com caixa sem ninguém', repositor: 'os expositores viviam vazios com mercadoria no depósito', limpeza: 'a loja passava o dia suja' }[r];
-        hrLog(`${hr.name}, do RH, contratou ${c.name} (${DZ.ROLES[r].n.toLowerCase()}, ${U.money(c.wage)}/h) para ${s.name}: ${why}.`);
+        if (hrHire(s, r, why)) delete s.hrSeen[r];
+      }
+    }
+    /* atendente sobrando (só se você ligar): com 2 ou mais, se nos últimos 5 dias (sem faltas, sem fila) os
+       outros dariam conta do caixa de todos ficando ocupados menos de 35% na hora de mais movimento */
+    if (hr.opts.trim && !(s.hrKeep > day)) {
+      const H = (s.hist || []).slice(-5), k = cs.length;
+      if (H.length === 5 && k >= 2 && H.every(h => h.busyH && !(h.absR && h.absR.caixa) && (h.aband || 0) <= 1 && (h.wq || 0) < 2)) {
+        const use = Math.max(...H.map(h => Math.max(0, ...Object.values(h.busyH)) / ((k - 1) * 60)));
+        const mine = e => H.reduce((n, h) => n + ((h.busy || {})[e.id] || 0), 0);
+        const idle = cs.filter(e => day - (e.since || 0) >= 7).sort((a, b) => mine(a) - mine(b))[0];
+        if (idle && use < .35) {
+          sim.fire(s, idle.id);
+          s.hrTrim = { day, name: idle.name };
+          hrLog(`${hr.name}, do RH, demitiu ${idle.name} em ${s.name} sem pôr ninguém no lugar: sobrava atendente (mesmo na hora de mais movimento, os outros ficariam ocupados só ${Math.round(use * 100)}% do tempo). Economia de uns ${usd(idle.wage * Math.max(0, s.close - s.open))} por dia; a demissão custou ${usd(idle.wage * 8)}. Se a fila voltar, o RH contrata de novo no dia seguinte.`);
+        }
       }
     }
   }
+};
+/* troca pedida por você: demite e contrata na hora o melhor candidato da mesma função */
+sim.hrSwap = (s, id) => {
+  const S = st(), hr = S.hr, e = s.staff.find(x => x.id === id);
+  if (!hr) return 'O grupo não tem RH.';
+  if (hr.absent) return `${hr.name}, do RH, faltou hoje. Tente amanhã.`;
+  if (!e || e.role === 'gerente') return 'O RH não troca gerentes.';
+  const c = sim.hrPick(e.role);
+  if (!c) return 'O RH não achou ninguém agora.';
+  sim.fire(s, e.id);
+  sim.hire(c.id, s);
+  hrLog(`${hr.name}, do RH, trocou ${e.name} por ${c.name} (${DZ.ROLES[e.role].n.toLowerCase()}, ${U.money(c.wage)}/h) em ${s.name}, como você pediu. A demissão custou ${usd(e.wage * 8)}.`);
+  return null;
 };
 sim.makeCand = role => {
   const S = st();
