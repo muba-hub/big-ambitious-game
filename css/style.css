@@ -162,7 +162,7 @@ button { font: inherit; color: inherit; }
 .pad { padding: 0 4px; }
 
 .meter { height: 10px; border-radius: 6px; background: light-dark(#ebe5de, #3a343e); overflow: hidden; }
-.meter i { display: block; height: 100%; border-radius: inherit; background: var(--yel); transition: width .3s; }
+.meter i { display: block; height: 100%; border-radius: inherit; background: var(--yel); transition: width .3s linear; }
 .meter.ok i { background: #2f9e5b; }
 .meter.bad i { background: var(--red); }
 .meter.en i { background: #f2a900; }
@@ -196,7 +196,7 @@ button { font: inherit; color: inherit; }
 .bar em { font-style: normal; color: var(--mute); font-size: 12px; }
 .bar small { color: var(--mute); text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
 .track { display: block; height: 9px; border-radius: 6px; background: light-dark(#ebe5de, #3a343e); overflow: hidden; }
-.track i { display: block; height: 100%; background: var(--yel); border-radius: inherit; }
+.track i { display: block; height: 100%; background: var(--yel); border-radius: inherit; transition: width .3s linear; }
 .track i.neg { background: var(--red); }
 
 .chart { display: flex; gap: 5px; padding-top: 6px; }
@@ -315,6 +315,6 @@ button { font: inherit; color: inherit; }
   .order .btns { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .toast, .meter i { animation: none; transition: none; }
+  .toast, .meter i, .track i { animation: none; transition: none; }
   .energy .meter.low i { animation: none; }
 }

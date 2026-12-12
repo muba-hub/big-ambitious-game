@@ -1,7 +1,7 @@
 /* Interface: barra superior, abas, painéis, diálogos e avisos */
 (() => {
 const DZ = window.DZ, U = DZ.U, sim = DZ.sim;
-const UI = DZ.UI = { place: null, hover: null, selItem: null, pressing: false, modalOpen: false, qty: {}, last: 0 };
+const UI = DZ.UI = { place: null, hover: null, selItem: null, pressing: 0, modalOpen: false, qty: {}, last: 0 };
 const $ = id => document.getElementById(id);
 const S = () => DZ.S;
 const M = U.money, esc = U.esc;
@@ -90,25 +90,45 @@ UI.tabsHtml = () => {
   return list.map(([k, n]) => `<button class="tab ${st.tab === k ? 'on' : ''}" data-a="tab" data-t="${k}">${n}</button>`).join('') +
     (extra.length ? '<span class="sep"></span>' + extra.map(([k, n]) => `<button class="tab alt ${st.tab === k ? 'on' : ''}" data-a="tab" data-t="${k}">${n}</button>`).join('') : '');
 };
+/* Atualiza só o que mudou no DOM: os elementos continuam os mesmos, então as barras
+   deslizam (transição de CSS), cliques não se perdem e campos em edição não são tocados. */
+const FORM = /^(INPUT|SELECT|TEXTAREA)$/;
+const morphKids = (from, to) => {
+  const a = from.childNodes, b = to.childNodes;
+  for (let i = 0; i < b.length; i++) {
+    const n = b[i], o = a[i];
+    if (!o) { from.appendChild(n.cloneNode(true)); continue; }
+    if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName) { from.replaceChild(n.cloneNode(true), o); continue; }
+    if (n.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; continue; }
+    const editing = o === document.activeElement && FORM.test(o.tagName);
+    for (const at of [...o.attributes]) if (!n.hasAttribute(at.name)) o.removeAttribute(at.name);
+    for (const at of n.attributes) if (!(editing && at.name === 'value') && o.getAttribute(at.name) !== at.value) o.setAttribute(at.name, at.value);
+    if (editing) continue;
+    if (FORM.test(o.tagName)) {
+      if (o.tagName === 'SELECT') morphKids(o, n);
+      if (o.value !== n.value) o.value = n.value;
+      if (o.type === 'checkbox' && o.checked !== n.checked) o.checked = n.checked;
+      continue;
+    }
+    morphKids(o, n);
+  }
+  while (a.length > b.length) from.removeChild(from.lastChild);
+};
+const tpl = document.createElement('template');
+UI.patch = (el, html) => { tpl.innerHTML = html; morphKids(el, tpl.content); };
+
 UI.render = force => {
   const st = S();
   const pane = $('pane');
   if (!pane) return;
-  if (!force && (UI.pressing || UI.modalOpen)) return;
-  const ae = document.activeElement;
-  if (!force && ae && pane.contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) return;
+  if (!force && (UI.modalOpen || (UI.pressing && performance.now() - UI.pressing < 700))) return;
   const s = cur();
   const ok = s ? STORE_TABS.concat(CITY_TABS) : CITY_TABS;
   if (!ok.some(([k]) => k === st.tab)) st.tab = s ? 'loja' : 'voce';
   const tabs = UI.tabsHtml();
   if (tabs !== UI._tabs) { $('tabs').innerHTML = tabs; UI._tabs = tabs; }
   const html = (P[st.tab] || P.voce)(s);
-  if (html !== UI._pane) {
-    const top = pane.scrollTop;
-    pane.innerHTML = html;
-    pane.scrollTop = top;
-    UI._pane = html;
-  }
+  if (html !== UI._pane) { UI.patch(pane, html); UI._pane = html; }
   UI.chips();
 };
 
@@ -134,21 +154,21 @@ UI.hint = () => {
   } else {
     h = `<div class="pill dark">Nova York · toque num bairro para ver pontos à venda</div>`;
   }
-  if (h !== UI._hint) { $('hint').innerHTML = h; UI._hint = h; }
+  if (h !== UI._hint) { UI.patch($('hint'), h); UI._hint = h; }
   const b = P2.busy;
   const busy = $('busy');
   if (b) {
     const p = U.clamp((st.t - b.start) / (b.until - b.start), 0, 1);
     busy.classList.remove('hidden');
     const html = `<b>${esc(b.label)}</b><span>até ${U.clock(b.until)}</span><div class="meter"><i style="width:${(p * 100).toFixed(1)}%"></i></div>`;
-    if (html !== UI._busy) { busy.innerHTML = html; UI._busy = html; }
+    if (html !== UI._busy) { UI.patch(busy, html); UI._busy = html; }
   } else if (!busy.classList.contains('hidden')) { busy.classList.add('hidden'); UI._busy = ''; }
 };
 
 UI.tick = now => {
   UI.top();
   UI.hint();
-  if (now - UI.last > 700) { UI.last = now; UI.render(); }
+  if (now - UI.last > 250) { UI.last = now; UI.render(); }
 };
 
 /* =================== PAINÉIS =================== */
@@ -660,8 +680,10 @@ UI.bind = () => {
     else if (/^[123]$/.test(e.key) && !UI.modalOpen) S().speed = +e.key;
   });
   const pane = $('pane');
-  pane.addEventListener('pointerdown', () => { UI.pressing = true; });
-  window.addEventListener('pointerup', () => { setTimeout(() => { UI.pressing = false; }, 60); });
+  // segura o redesenho só durante um clique; rolar no celular gera pointercancel, não pointerup
+  pane.addEventListener('pointerdown', () => { UI.pressing = performance.now(); });
+  const release = () => setTimeout(() => { UI.pressing = 0; }, 60);
+  for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, release);
   $('modal').addEventListener('click', e => { if (e.target.id === 'modal' && S().seen.welcome) UI.close(); });
 
   const cv = $('cv');
