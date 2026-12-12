@@ -24,12 +24,12 @@ const nf0 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
 const nf2 = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 U.money = v => {
   const a = Math.abs(v);
-  return (v < -0.004 ? '−' : '') + 'R$ ' + (a >= 100 ? nf0.format(Math.round(a)) : nf2.format(a));
+  return (v < -0.004 ? '−' : '') + 'US$ ' + (a >= 100 ? nf0.format(Math.round(a)) : nf2.format(a));
 };
 U.short = v => {
   const a = Math.abs(v), s = v < 0 ? '−' : '';
-  if (a >= 1e6) return s + 'R$ ' + nf2.format(a / 1e6).replace(/,00$/, '') + ' mi';
-  if (a >= 1e4) return s + 'R$ ' + nf0.format(a / 1e3) + ' mil';
+  if (a >= 1e6) return s + 'US$ ' + nf2.format(a / 1e6).replace(/,00$/, '') + ' mi';
+  if (a >= 1e4) return s + 'US$ ' + nf0.format(a / 1e3) + ' mil';
   return U.money(v);
 };
 U.num = v => nf0.format(v);
@@ -43,6 +43,8 @@ U.clock = t => {
   const m = Math.floor(t % 1440);
   return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 };
+DZ.season = t => DZ.SEASONS[Math.floor((U.day(t == null ? DZ.S.t : t) - 1) / DZ.SEASON_LEN) % DZ.SEASONS.length];
+DZ.seasonDay = t => (U.day(t == null ? DZ.S.t : t) - 1) % DZ.SEASON_LEN + 1;
 U.stars = rep => {
   const n = Math.round(U.clamp(rep, 0, 100) / 20);
   return '★'.repeat(n) + '☆'.repeat(5 - n);
@@ -53,12 +55,12 @@ DZ.blankToday = () => ({ rev: 0, cogs: 0, wages: 0, cust: 0, served: 0, lost: 0,
 
 DZ.newGame = () => {
   const S = {
-    v: 1, t: 7 * 60, speed: 1, cash: 3000, debt: 0, energy: 100,
+    v: 1, nyc: true, t: 7 * 60, speed: 1, cash: 4000, debt: 0, energy: 100,
     player: { home: 'quarto', busy: null, reg: null },
     stores: [], nid: 1, districts: {}, candidates: [], history: [],
     day: DZ.blankDay(), week: { profit: 0 }, weather: 'sol', event: null,
     goals: {}, stats: { gigs: 0, gigEarn: 0, sales: 0, customers: 0, revenue: 0, hires: 0, bestDay: 0, bought: 0 },
-    peak: 3000, won: false, seen: {}, view: 'city', tab: 'voce', citySel: 'vila',
+    peak: 4000, won: false, seen: {}, view: 'city', tab: 'voce', citySel: 'vila',
   };
   for (const d of DZ.DISTRICTS) {
     const comp = {};
@@ -95,7 +97,29 @@ DZ.migrate = S => {
     s.storage = s.storage || {}; s.prices = s.prices || {}; s.staff = s.staff || [];
   }
   if (S.view === 'store' && !S.stores.some(s => s.id === S.sel)) S.view = 'city';
+  if (!S.nyc) DZ.toNYC(S);
   return S;
+};
+
+/* Saves da primeira versão (cidade fictícia, em reais): leva tudo para Nova York e dólares */
+DZ.toNYC = S => {
+  const prev = DZ.S;
+  DZ.S = S;
+  if (!DZ.WEATHER[S.weather]) S.weather = 'sol';
+  for (const s of S.stores) {
+    const d = DZ.dist(s.district);
+    s.rent = Math.round(DZ.SIZES[s.size].rent * d.rent * (.6 + .4 * (s.tmod || 1)) / 10) * 10;
+    s.price = Math.round(s.rent * 80 / 100) * 100;
+    if (!s.owned) s.deposit = s.rent;
+    for (const p in s.prices) s.prices[p] = Math.max(.5, Math.round(DZ.sim.fair(s, p) * 2) / 2);
+    for (const e of s.staff) e.wage = Math.round(DZ.ROLES[e.role].wage * (.75 + .12 * e.skill) * 2) / 2;
+  }
+  DZ.sim.refreshListings(true);
+  DZ.sim.refreshCandidates();
+  S.event = null;
+  S.nyc = true;
+  S._movedNY = true;
+  DZ.S = prev;
 };
 
 DZ.storeValue = s => {

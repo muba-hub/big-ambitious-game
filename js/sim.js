@@ -183,7 +183,7 @@ sim.prodMult = p => {
   const S = st(), ev = S.event;
   let m = 1;
   if (ev && ev.prods && ev.prods.includes(p)) m *= ev.pmult;
-  if (DZ.COLD.includes(p)) m *= S.weather === 'calor' ? 1.5 : S.weather === 'chuva' ? .7 : 1;
+  if (DZ.COLD.includes(p)) m *= S.weather === 'calor' ? 1.5 : S.weather === 'chuva' ? .7 : S.weather === 'neve' ? .5 : 1;
   return m;
 };
 sim.traffic = (s, tAt) => {
@@ -195,7 +195,9 @@ sim.traffic = (s, tAt) => {
   const dem = d.demand[s.biz];
   const rep = .35 + 1.3 * s.rep / 100;
   const mkt = sim.mktMult(s);
-  const wx = DZ.WEATHER[S.weather].m * ((DZ.WEATHER_BIZ[s.biz] || {})[S.weather] || 1) * ((DZ.WEATHER_DIST[s.district] || {})[S.weather] || 1);
+  const se = DZ.season(t);
+  const wx = DZ.WEATHER[S.weather].m * ((DZ.WEATHER_BIZ[s.biz] || {})[S.weather] || 1) * ((DZ.WEATHER_DIST[s.district] || {})[S.weather] || 1)
+    * ((se.dist || {})[s.district] || 1) * ((se.biz || {})[s.biz] || 1);
   const ev = sim.evMult(s);
   const same = S.stores.filter(o => o !== s && o.biz === s.biz && o.district === s.district).length;
   const comp = 1 / (1 + .15 * S.districts[s.district].comp[s.biz] + .3 * same);
@@ -618,10 +620,10 @@ sim.player = dt => {
   }
   if (S.energy <= 0 && !(P.busy && P.busy.kind === 'sleep')) {
     S.energy = 0;
-    S.cash -= 250; S.day.other += 250;
+    S.cash -= 400; S.day.other += 400;
     P.reg = null;
     P.busy = { kind: 'sleep', until: S.t + 600, start: S.t, label: 'Desmaiado de cansaço' };
-    emit('Você desmaiou de cansaço! Conta do hospital: R$ 250. Durma antes de zerar a energia.', 'bad');
+    emit('Você desmaiou de cansaço! Conta do hospital: US$ 400. Durma antes de zerar a energia.', 'bad');
   }
 };
 
@@ -721,7 +723,9 @@ sim.onDay = () => {
     if (absent.length) emit(`${absent.join(' e ')} faltou hoje em ${s.name}.`, 'bad');
   }
   if (S.cash < 0) { const i = -S.cash * .01; S.cash -= i; S.day.other += i; emit('Saldo negativo: o banco cobrou juros de cheque especial.', 'bad'); }
-  S.weather = U.wpick({ sol: 45, nublado: 25, chuva: 18, calor: 12 });
+  const se = DZ.season(S.t);
+  if (DZ.seasonDay(S.t) === 1) emit(`${se.n} em Nova York! ${DZ.SEASON_TIP[se.id]}`, 'info');
+  S.weather = U.wpick(se.wx);
   sim.rollEvent();
   sim.refreshCandidates();
   if (U.wd(S.t) === 0) sim.onWeek();
@@ -745,7 +749,8 @@ sim.rollEvent = () => {
   const S = st();
   S.event = null;
   if (U.day(S.t) < 3 || Math.random() > .45) return;
-  const pool = DZ.EVENTS.filter(e => !e.store || S.stores.length > 0);
+  const se = DZ.season(S.t).id;
+  const pool = DZ.EVENTS.filter(e => (!e.store || S.stores.length > 0) && (!e.seasons || e.seasons.includes(se)));
   const wts = {};
   pool.forEach((e, i) => { wts[i] = e.w; });
   const E = pool[+U.wpick(wts)];
@@ -764,6 +769,7 @@ sim.rollEvent = () => {
     it.broken = true;
     ev.d = `${EQ(it.eq).n} de ${s.name} quebrou. Conserte na aba Montar.`;
   }
+  if (E.wx) S.weather = E.wx;
   S.event = ev;
   emit(ev.t + ': ' + ev.d, ev.bad ? 'bad' : 'info');
 };
@@ -774,10 +780,10 @@ sim.fireEvent = ev => {
   if (!s) return;
   if (ev.id === 'fiscal') {
     if (s.clean < 60) {
-      const fine = 400 * (['P', 'M', 'G', 'X'].indexOf(s.size) + 1);
+      const fine = 500 * (['P', 'M', 'G', 'X'].indexOf(s.size) + 1);
       S.cash -= fine; S.day.other += fine; s.rep = Math.max(0, s.rep - 5);
-      emit(`Vigilância sanitária multou ${s.name} em ${U.money(fine)}: loja suja.`, 'bad');
-    } else { s.rep = Math.min(100, s.rep + 4); emit(`${s.name} passou na fiscalização com louvor. Reputação +4.`, 'good'); }
+      emit(`A inspeção sanitária multou ${s.name} em ${U.money(fine)}: loja suja.`, 'bad');
+    } else { s.rep = Math.min(100, s.rep + 4); emit(`${s.name} passou na inspeção com louvor. Reputação +4.`, 'good'); }
   } else if (ev.id === 'critico') {
     const sat = s.today.satN ? s.today.satSum / s.today.satN : s.rep;
     const delta = Math.round((sat - 55) * .4);

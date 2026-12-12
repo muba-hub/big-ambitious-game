@@ -26,6 +26,7 @@ const start = data => {
   DZ.UI.ticker();
   DZ.UI.render(true);
   if (!DZ.S.seen.welcome) DZ.UI.welcome();
+  else if (DZ.S._movedNY) DZ.UI.movedNY();
   requestAnimationFrame(frame);
   setInterval(() => DZ.save(), 30000);
   addEventListener('pagehide', () => DZ.save());

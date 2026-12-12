@@ -56,7 +56,7 @@ UI.top = () => {
   const st = S(), H = DZ.home();
   $('clk-time').textContent = U.clock(st.t);
   $('clk-day').textContent = `Dia ${U.day(st.t)} · ${U.DAYS[U.wd(st.t)]}`;
-  $('wx').textContent = DZ.WEATHER[st.weather].n;
+  $('wx').textContent = `${DZ.season(st.t).n} · ${DZ.WEATHER[st.weather].n}`;
   const c = $('cash');
   c.textContent = U.short(st.cash);
   c.classList.toggle('neg', st.cash < 0);
@@ -71,8 +71,8 @@ UI.top = () => {
 };
 UI.ticker = () => {
   const st = S(), ev = st.event;
-  const w = DZ.WEATHER[st.weather].n;
-  $('ticker').innerHTML = `<b>${esc(w)}</b>` + (ev ? ` · <b>${esc(ev.t)}</b> ${esc(ev.d)}` : ' · Dia tranquilo em Porto Celeste.');
+  const w = DZ.WEATHER[st.weather].n, se = DZ.season(st.t);
+  $('ticker').innerHTML = `<b>${esc(se.n)}</b> (dia ${DZ.seasonDay(st.t)} de ${DZ.SEASON_LEN}) · <b>${esc(w)}</b>` + (ev ? ` · <b>${esc(ev.t)}</b> ${esc(ev.d)}` : ' · Dia tranquilo em Nova York.');
 };
 
 /* ---------------- abas e chips ---------------- */
@@ -132,7 +132,7 @@ UI.hint = () => {
     if (!s.active && s.items.length) btn.push('<button class="btn small hot" data-a="toggleActive">Abrir as portas</button>');
     h = tags.join('') + btn.join('');
   } else {
-    h = `<div class="pill dark">Porto Celeste · toque num bairro para ver pontos à venda</div>`;
+    h = `<div class="pill dark">Nova York · toque num bairro para ver pontos à venda</div>`;
   }
   if (h !== UI._hint) { $('hint').innerHTML = h; UI._hint = h; }
   const b = P2.busy;
@@ -174,7 +174,7 @@ P.voce = () => {
   <section class="card hero">
     <h2>${esc(L.name)}</h2>
     <p class="mute">Nível ${L.n} de 8 · patrimônio ${U.short(DZ.worth())}</p>
-    ${N ? `${meter(st.peak - prev, N.worth - prev, 'gold')}<p class="small">Próximo nível: <b>${esc(N.name)}</b> com ${U.short(N.worth)} de patrimônio.</p>` : '<p>Você chegou ao topo de Porto Celeste.</p>'}
+    ${N ? `${meter(st.peak - prev, N.worth - prev, 'gold')}<p class="small">Próximo nível: <b>${esc(N.name)}</b> com ${U.short(N.worth)} de patrimônio.</p>` : '<p>Você chegou ao topo de Nova York.</p>'}
   </section>
   <section class="card">
     <div class="row"><h3>Energia</h3><b>${Math.round(st.energy)} / ${H.maxE}</b></div>
@@ -267,7 +267,7 @@ P.financas = () => {
   <section class="card"><div class="row"><h3>Hoje até agora</h3><b class="${profit < 0 ? 'neg' : 'pos'}">${M(profit)}</b></div><ul class="list tight">${rows}</ul></section>
   <section class="card"><h3>Lucro dos últimos dias</h3>${chartH}</section>
   ${stores ? `<section class="card"><h3>Lojas hoje</h3><p class="small mute">Faturamento e lucro operacional (vendas − mercadoria − salários).</p><ul class="list">${stores}</ul></section>` : ''}
-  <section class="card"><h3>Banco Porto Celeste</h3>
+  <section class="card"><h3>Banco</h3>
     <p class="small">Juros de 1,2% por semana sobre a dívida. Limite atual: <b>${M(lim)}</b> (metade dos seus bens).</p>
     <div class="btns">${loans.map(v => `<button class="btn small" data-a="loan" data-v="${v}">Pegar ${U.short(v)}</button>`).join('') || '<span class="small mute">Sem limite disponível agora.</span>'}</div>
     ${st.debt > 0 ? `<div class="btns">${[1000, 5000, 20000].filter(v => v < st.debt).map(v => `<button class="btn small" data-a="repay" data-v="${v}">Pagar ${U.short(v)}</button>`).join('')}<button class="btn small" data-a="repay" data-v="${Math.ceil(st.debt)}">Quitar tudo</button></div>` : ''}
@@ -307,7 +307,7 @@ P.loja = s => {
   const atReg = regs.map((r, i) => `<li class="li"><span>Caixa ${i + 1}</span><b>${r._staff ? (r._staff.player ? 'Você' : esc((s.staff.find(e => e.id === r._staff.emp) || {}).name || '')) : '<span class="neg">Ninguém</span>'}</b><small>${(r._q || []).length} na fila</small></li>`).join('');
   const dispCap = s.items.reduce((n, i) => n + (i.prod ? DZ.EQUIP[i.eq].cap : 0), 0);
   const dispNow = s.items.reduce((n, i) => n + (i.prod ? i.stock : 0), 0);
-  const fac = [['Base do ponto', tr.base, 'por hora'], ['Horário', tr.hour], ['Procura no bairro', tr.dem], ['Reputação', tr.rep], ['Variedade', tr.variety], ['Concorrência', tr.comp], ['Clima', tr.wx], ['Marketing', tr.mkt], ['Evento', tr.ev]];
+  const fac = [['Base do ponto', tr.base, 'por hora'], ['Horário', tr.hour], ['Procura no bairro', tr.dem], ['Reputação', tr.rep], ['Variedade', tr.variety], ['Concorrência', tr.comp], ['Clima e estação', tr.wx], ['Marketing', tr.mkt], ['Evento', tr.ev]];
   const facHtml = fac.map(([n, v, u], i) => `<div class="bar"><span>${n}</span><div class="track"><i class="${v < 1 && i ? 'neg' : ''}" style="width:${pct(i ? v : v / 20, i ? 2 : 1)}"></i></div><small>${i ? x2(v) : v.toFixed(1).replace('.', ',') + ' ' + u}</small></div>`).join('');
   const hist = (s.hist || []).slice(-7);
   const hopts = (a, b, v) => { let o = ''; for (let h = a; h <= b; h++) o += `<option value="${h}" ${h === v ? 'selected' : ''}>${h}h</option>`; return o; };
@@ -581,16 +581,24 @@ const A = {
   help: () => UI.help(),
   startGame: () => { S().seen.welcome = true; UI.close(); },
 };
-UI.welcome = () => UI.modal(`<h2>Bem-vindo a Porto Celeste</h2>
-  <p>Você chegou à cidade com <b>R$ 3.000</b> e um sonho: construir um império do zero até virar <b>magnata</b>, com R$ 1 milhão de patrimônio.</p>
+UI.welcome = () => UI.modal(`<h2>Bem-vindo a Nova York</h2>
+  <p>Você desembarcou na cidade com <b>US$ 4.000</b>, um quarto dividido no Queens e um sonho: construir um império do zero até virar <b>magnata</b>, com US$ 1 milhão de patrimônio.</p>
   <ul class="steps">
     <li><b>Junte dinheiro</b> com bicos (aba Você) ou um empréstimo (Finanças).</li>
-    <li><b>Alugue um ponto</b> em Imóveis. Um mercadinho na Vila Operária é um ótimo começo.</li>
+    <li><b>Alugue um ponto</b> em Imóveis. Uma bodega no Queens é um ótimo começo.</li>
     <li><b>Monte a loja</b>: balcão com caixa, expositores e um pouco de decoração.</li>
     <li><b>Compre estoque</b>, reponha os expositores, abra as portas e atenda o caixa.</li>
-    <li><b>Cresça</b>: contrate, anuncie e conquiste bairros mais ricos.</li>
+    <li><b>Cresça</b>: contrate, anuncie e chegue ao Brooklyn, Coney Island, Midtown e Wall Street.</li>
   </ul>
   <div class="btns"><button class="btn primary" data-a="startGame">Começar</button></div>`);
+UI.movedNY = () => UI.modal(`<h2>Seu império mudou para Nova York</h2>
+  <p>O jogo agora se passa em Nova York, com preços em dólar. Suas lojas, equipamentos, estoque e funcionários vieram junto:</p>
+  <ul class="steps">
+    <li>Os bairros viraram <b>Queens, Brooklyn, Coney Island, Midtown e Wall Street</b>.</li>
+    <li>Preços de venda, aluguéis e salários foram recalculados para valores de Nova York.</li>
+    <li>Agora há <b>estações do ano</b>, neve e eventos novos. Confira a aba Loja antes de acelerar o tempo.</li>
+  </ul>
+  <div class="btns"><button class="btn primary" data-a="closeModal">Vamos lá</button></div>`);
 UI.help = () => UI.modal(`<h2>Como jogar</h2>
   <ul class="steps">
     <li><b>Tempo:</b> use os botões de velocidade no topo. Barra de espaço pausa.</li>
@@ -598,11 +606,12 @@ UI.help = () => UI.modal(`<h2>Como jogar</h2>
     <li><b>Estoque:</b> pedidos normais chegam às 6h; o expresso chega na hora por 30% a mais. Do depósito, alguém precisa levar para os expositores.</li>
     <li><b>Equipe:</b> atendentes no caixa, repositor, limpeza e um gerente que faz pedidos sozinho.</li>
     <li><b>Contas:</b> salários por hora aberta, aluguel e impostos toda segunda. Saldo negativo paga juros.</li>
+    <li><b>Estações</b> mudam a cada 14 dias. Coney Island lota no verão e esvazia no inverno; a neve derruba a sorveteria e ajuda o café.</li>
     <li><b>Níveis</b> sobem com o patrimônio e liberam bairros, negócios, imóveis maiores e campanhas.</li>
     <li><b>Atalhos:</b> espaço pausa, 1 a 3 mudam a velocidade, Esc cancela a construção.</li>
   </ul>
   <div class="btns"><button class="btn primary" data-a="closeModal">Entendi</button></div>`);
-DZ.onWin = () => UI.modal(`<h2>Magnata de Porto Celeste!</h2><p>Você saiu de um quarto alugado e R$ 3.000 para <b>${U.short(DZ.worth())}</b> de patrimônio em ${U.day(S().t)} dias. A cidade inteira conhece seu nome.</p><p>Pode continuar jogando e expandindo o império.</p><div class="btns"><button class="btn primary" data-a="closeModal">Continuar</button></div>`);
+DZ.onWin = () => UI.modal(`<h2>Magnata de Nova York!</h2><p>Você saiu de um quarto dividido no Queens e US$ 4.000 para <b>${U.short(DZ.worth())}</b> de patrimônio em ${U.day(S().t)} dias. Nova York inteira conhece seu nome.</p><p>Pode continuar jogando e expandindo o império.</p><div class="btns"><button class="btn primary" data-a="closeModal">Continuar</button></div>`);
 DZ.onNewDay = () => { DZ.save(); UI.ticker(); };
 
 UI.bind = () => {

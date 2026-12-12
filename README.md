@@ -1,7 +1,7 @@
 # Do Zero ao Império
 
-Jogo de simulação de negócios para o navegador. Você chega à cidade fictícia de
-**Porto Celeste** com R$ 3.000 e precisa virar magnata (R$ 1 milhão de patrimônio):
+Jogo de simulação de negócios para o navegador. Você desembarca em **Nova York** com
+US$ 4.000 e um quarto dividido no Queens, e precisa virar magnata (US$ 1 milhão de patrimônio):
 alugar pontos comerciais, montar lojas, comprar estoque, definir preços, contratar
 equipe, anunciar e expandir para bairros mais ricos.
 
@@ -19,13 +19,16 @@ a cada 30 s e ao fechar a aba).
 
 ## O que tem no jogo
 
-- **Cidade com 5 bairros** (Vila Operária, Jardim das Palmeiras, Centro Histórico,
-  Distrito Financeiro, Orla Dourada), cada um com movimento, poder de compra, curva de
-  horário, procura por tipo de negócio e concorrência próprios. Ciclo de dia e noite.
-- **8 tipos de negócio**: mercadinho, cafeteria, floricultura, lanchonete, sorveteria,
+- **Nova York com 5 bairros** (Queens, Brooklyn, Coney Island, Midtown e Wall Street),
+  cada um com movimento, poder de compra, curva de horário, procura por tipo de negócio e
+  concorrência próprios. O panorama tem metrô elevado, Ponte do Brooklyn, telões de
+  Times Square, roda-gigante, táxis amarelos e ciclo de dia e noite.
+- **Estações do ano** a cada 14 dias, com chuva, ondas de calor e neve. Coney Island lota
+  no verão e esvazia no inverno.
+- **8 tipos de negócio**: bodega, cafeteria, floricultura, hamburgueria, sorveteria,
   livraria, boutique e loja de eletrônicos.
 - **Montagem da loja em grade**, com 20 equipamentos (caixas, expositores, mesas,
-  decoração, climatizador, lixeira, provador). A loja precisa manter caminho livre até a porta.
+  decoração, ar-condicionado, lixeira, provador). A loja precisa manter caminho livre até a porta.
 - **Clientes simulados um a um**: entram, andam até os expositores (busca de caminho),
   desistem se o preço está alto ou o produto acabou, fazem fila no caixa, sentam nas
   mesas e saem satisfeitos ou não. A satisfação vira reputação, que traz mais clientes.
@@ -36,9 +39,13 @@ a cada 30 s e ao fechar a aba).
 - **Vida do jogador**: energia, bicos para juntar dinheiro, dormir, moradias melhores.
 - **Finanças**: DRE do dia, gráfico de lucro, empréstimos, juros, aluguel e impostos semanais,
   compra de imóveis.
-- **Marketing, clima e eventos aleatórios** (feriado, festival, fiscalização sanitária,
+- **Marketing, clima e eventos aleatórios** (feriado, praia lotada, desfile na Quinta
+  Avenida, nevasca, maratona, compras de fim de ano, pane no metrô, inspeção sanitária,
   crítico, equipamento quebrado, promoção no atacado, post viral).
-- **8 níveis e 15 metas** que guiam a progressão.
+- **8 níveis e 16 metas** que guiam a progressão.
+
+Saves da primeira versão (cidade fictícia, em reais) são convertidos automaticamente
+para Nova York na primeira vez que o jogo abre.
 
 ## Estrutura
 
