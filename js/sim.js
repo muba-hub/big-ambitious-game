@@ -227,6 +227,48 @@ sim.traffic = (s, tAt) => {
   const variety = ok ? .35 + .65 * ok / tot : 0;
   return { rate: base * hour * dem * rep * mkt * wx * ev * comp * variety, base, hour, dem, rep, mkt, wx, ev, comp, variety };
 };
+/* Previsão de um dia típico desta estação (média dos 7 dias da semana, sem clima nem evento), hora a hora:
+   clientes por hora e lucro das vendas (preço − mercadoria) por hora, mais o custo da equipe por hora aberta.
+   Serve para o jogador escolher o horário: só vale abrir nas horas em que as vendas pagam a equipe. */
+sim.hourForecast = s => {
+  const S = st(), g = sim.mgrOf(s), home = g && sim.mgrHome(g);
+  /* A reputação sobe e desce ao longo do dia; a previsão usa a média das horas abertas dos últimos 3 dias. */
+  const R = (s.hist || []).slice(-3).filter(h => h.rep != null);
+  const rep = R.length ? R.reduce((n, h) => n + h.rep, 0) / R.length : s.rep, repF = .35 + 1.3 * rep / 100;
+  const key = [Math.floor(S.t / 60), s._ver || 0, s.staff.length, Math.round(rep), s.mkt.length, g ? g.id : 0, (s.hist || []).length, S.player.reg === s.id, JSON.stringify(s.prices)].join('|');
+  if (s._hf && s._hf.key === key) return s._hf.v;
+  const day0 = Math.floor(S.t / 1440) * 1440, cust = Array(24).fill(0);
+  for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) {
+    const at = day0 + d * 1440 + h * 60 + 30, tr = sim.traffic(s, at), se = DZ.season(at);
+    const seasonM = ((se.dist || {})[s.district] || 1) * ((se.biz || {})[s.biz] || 1);
+    cust[h] += (tr.wx > 0 && tr.ev > 0 && tr.rep > 0 ? tr.rate / tr.wx / tr.ev / tr.rep * seasonM * repF : tr.rate) / 7;
+  }
+  // lucro das vendas por cliente que entra: pelo histórico da loja, ou estimado pelos preços se ainda não vendeu
+  const H = (s.hist || []).slice(-7).filter(h => h.cust > 0 && h.cogs != null);
+  let per, est = false;
+  if (H.length) per = H.reduce((n, h) => n + h.rev - h.cogs, 0) / H.reduce((n, h) => n + h.cust, 0);
+  else {
+    const b = DZ.BIZ[s.biz];
+    let w = 0, gp = 0;
+    for (const p of sim.offered(s)) {
+      const r = s.prices[p] / sim.fair(s, p), buy = r <= 1 ? 1 : U.clamp(1 - (r - 1) * 1.6, 0, 1);
+      w += b.prods[p] || 1; gp += (b.prods[p] || 1) * (s.prices[p] - DZ.PRODUCTS[p].c) * buy;
+    }
+    per = w ? gp / w * b.conv * (1 + b.extra * 1.2) * (b.food ? 1.1 : 1) : 0;
+    est = true;
+  }
+  let cost = 0;
+  for (const e of s.staff) if (e.role !== 'gerente') cost += e.wage;
+  if (g) cost += g.wage / sim.mgrStores(home, g).length;
+  const gp = cust.map(c => c * per);
+  // melhor horário possível com as opções do jogo (abre 5h–12h, fecha 14h–24h)
+  const val = (o, c) => { let v = 0; for (let h = o; h < c; h++) v += gp[h] - cost; return v; };
+  let best = null;
+  if (cost > 0) for (let o = 5; o <= 12; o++) for (let c = 14; c <= 24; c++) { const v = val(o, c); if (!best || v > best.v + .01) best = { o, c, v }; }
+  const v = { cust, gp, cost, per, est, best, cur: val(s.open, s.close) };
+  s._hf = { key, v };
+  return v;
+};
 sim.readiness = s => {
   const S = st();
   const regs = sim.registers(s);
@@ -771,6 +813,7 @@ sim.onHour = h => {
   for (const s of S.stores) {
     if (!s.active || ph < s.open || ph >= s.close) continue;
     s.today.cleanSum += s.clean; s.today.cleanN++;
+    s.today.repSum = (s.today.repSum || 0) + s.rep; s.today.repN = (s.today.repN || 0) + 1;
     let w = 0;
     for (const e of s.staff) if (!e.absent && e.role !== 'gerente') w += e.wage;
     if (w) { S.cash -= w; S.day.wages += w; s.today.wages += w; }
@@ -1034,8 +1077,9 @@ sim.onDay = () => {
   for (const s of S.stores) {
     const t = s.today;
     s.hist = s.hist || [];
-    s.hist.push({ rev: t.rev, profit: t.rev - t.cogs - t.wages, cust: t.cust, sat: t.satN ? t.satSum / t.satN : null,
-      sold: t.sold, out: t.out, dry: t.dry || {}, aband: t.aband, noSeat: t.noSeat, wq: t.waitN ? t.waitSum / t.waitN : 0, clean: t.cleanN ? t.cleanSum / t.cleanN : null });
+    s.hist.push({ rev: t.rev, cogs: t.cogs, profit: t.rev - t.cogs - t.wages, cust: t.cust, sat: t.satN ? t.satSum / t.satN : null,
+      sold: t.sold, out: t.out, dry: t.dry || {}, aband: t.aband, noSeat: t.noSeat, wq: t.waitN ? t.waitSum / t.waitN : 0, clean: t.cleanN ? t.cleanSum / t.cleanN : null,
+      rep: t.repN ? t.repSum / t.repN : s.rep });
     if (s.hist.length > 14) s.hist.shift();
     s.yday = t;
     s.today = DZ.blankToday();

@@ -461,6 +461,31 @@ UI.coverCard = s => {
     <div class="btns"><button class="btn small primary" data-a="cover" data-h="${free.home.id}" data-g="${free.g.id}" data-s="${s.id}" data-on="1">Pedir para cuidar desta loja</button></div></section>`;
   return sim.mgrPts(s) >= sim.MGR_CAP ? `<section class="card"><h3>Gerente</h3><p class="small mute">Uma loja ${sim.sizeF(s)} precisa de um gerente só para ela. Contrate um entre os candidatos abaixo.</p></section>` : '';
 };
+/* Quadro de horário: previsão de lucro das vendas por hora contra o custo da equipe por hora. */
+UI.hoursChart = s => {
+  const f = sim.hourForecast(s), H0 = 5, H1 = 24;
+  const hrs = []; for (let h = H0; h < H1; h++) hrs.push(h);
+  const max = Math.max(f.cost * 1.25, ...hrs.map(h => f.gp[h]), 1);
+  const sel = UI.hourSel != null && UI.hourSel >= H0 && UI.hourSel < H1 ? UI.hourSel : null;
+  const tip = h => `${h}h às ${h + 1}h: uns ${U.num(Math.round(f.cust[h]))} clientes por hora, lucro de uns ${M(f.gp[h])} nas vendas${f.cost ? `; a equipe custa ${M(f.cost)} por hora` : ''}.`;
+  const bars = hrs.map(h => {
+    const ok = f.gp[h] >= f.cost, open = h >= s.open && h < s.close;
+    return `<button class="hb${ok ? ' ok' : ''}${open ? '' : ' off'}${sel === h ? ' sel' : ''}" data-a="hourTip" data-h="${h}" title="${esc(tip(h))}" aria-label="${esc(tip(h))}"><i style="height:${Math.max(2, f.gp[h] / max * 100).toFixed(1)}%"></i></button>`;
+  }).join('');
+  const line = f.cost ? `<div class="hline" style="bottom:${(f.cost / max * 100).toFixed(1)}%"></div>` : '';
+  const ticks = hrs.map(h => `<small>${h % 3 === 0 ? h + 'h' : ''}</small>`).join('');
+  let advice;
+  if (!f.cost) advice = `<p class="small">Sem funcionários, as horas não custam salário, mas cansam você se estiver no caixa. Abra nas horas de barra mais alta.</p>`;
+  else if (f.best && (f.best.o !== s.open || f.best.c !== s.close) && f.best.v - f.cur >= 10)
+    advice = `<p class="small"><b>Sugestão:</b> abrir às ${f.best.o}h e fechar às ${f.best.c}h, uns <b>${M(f.best.v - f.cur)} a mais por dia</b> com a equipe de agora.</p><div class="btns"><button class="btn small primary" data-a="setHours" data-o="${f.best.o}" data-c="${f.best.c}">Usar ${f.best.o}h às ${f.best.c}h</button></div>`;
+  else advice = `<p class="small">O horário atual já é o melhor para a equipe que você tem.</p>`;
+  return `<div class="hchart" role="group" aria-label="Previsão de lucro das vendas por hora">
+      <div class="hplot">${line}<div class="hbars">${bars}</div></div><div class="hticks">${ticks}</div></div>
+    <p class="small hsel">${sel != null ? esc(tip(sel)) : 'Toque numa barra para ver a hora.'}</p>
+    <p class="hleg small"><span><i class="ok"></i>vendas pagam a equipe</span><span><i></i>não pagam</span><span><i class="off"></i>loja fechada</span>${f.cost ? `<span><i class="dash"></i>custo da equipe: ${M(f.cost)} por hora</span>` : ''}</p>
+    ${advice}
+    <p class="small mute">Previsão de um dia típico desta estação (média da semana, sem clima nem eventos), com a reputação, os preços e a equipe de agora${f.est ? '. Ainda sem vendas: o lucro por cliente é estimado pelos preços' : ''}. Funcionários recebem por hora aberta.</p>`;
+};
 UI.shortLine = s => {
   const sh = s.short;
   if (!sh || U.day(S().t) - sh.day > 1 || !sim.mgrOf(s)) return '';
@@ -521,7 +546,7 @@ P.loja = s => {
     <p class="small mute">Previsão para hoje: cerca de ${Math.round(fc)} clientes no horário de funcionamento.</p><div class="bars">${facHtml}</div></section>
   <section class="card"><h3>Horário de funcionamento</h3>
     <div class="row2"><label class="field">Abre<select id="h-open" data-c="open">${hopts(5, 12, s.open)}</select></label><label class="field">Fecha<select id="h-close" data-c="close">${hopts(14, 24, s.close)}</select></label></div>
-    <p class="small mute">Funcionários recebem por hora aberta.</p></section>
+    ${UI.hoursChart(s)}</section>
   ${hist.length ? `<section class="card"><h3>Faturamento por dia</h3>${chart(hist.map(h => h.rev), hist.map((h, i) => U.day(st.t) - hist.length + i), hist.map(h => M(h.rev)))}</section>` : ''}
   <section class="card"><h3>Imóvel</h3>
     <p class="small">${s.owned ? 'O imóvel é seu: sem aluguel.' : `Aluguel de ${M(s.rent)} por semana. Caução de ${M(s.deposit)} devolvida ao encerrar.`}</p>
@@ -742,6 +767,14 @@ const A = {
       const bad = sim.readiness(s).filter(r => !r.ok);
       UI.toast(bad.length ? `Portas abertas, mas falta: ${bad.map(r => r.t.toLowerCase()).join('; ')}.` : `${s.name} está de portas abertas!`, bad.length ? 'bad' : 'good');
     }
+    UI.render(true);
+  },
+  hourTip: d => { UI.hourSel = UI.hourSel === +d.h ? null : +d.h; UI.render(true); },
+  setHours: d => {
+    const s = cur();
+    if (!s) return;
+    s.open = +d.o; s.close = +d.c;
+    UI.toast(`${s.name} agora abre às ${s.open}h e fecha às ${s.close}h.`, 'good');
     UI.render(true);
   },
   cover: d => {

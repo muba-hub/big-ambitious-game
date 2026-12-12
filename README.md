@@ -45,6 +45,10 @@ a cada 30 s e ao fechar a aba).
   Loja: expositores para produtos com muita procura, caixas, mesas, lixeira, decoração,
   ar-condicionado, contratações e consertos. Cada sugestão pode ser comprada e instalada
   com um toque, posicionada à mão ou adiada.
+- **Horário de funcionamento**: um gráfico mostra a previsão de lucro das vendas em cada hora
+  de um dia típico da estação (com a reputação média dos últimos dias, os preços e a equipe
+  de agora) e marca as horas que não pagam a equipe. O jogo sugere o melhor horário e o
+  aplica com um toque.
 - **Vida do jogador**: energia, bicos para juntar dinheiro, dormir, moradias melhores.
 - **Finanças**: DRE do dia, gráfico de lucro, empréstimos, juros, aluguel e impostos semanais,
   compra de imóveis.

@@ -200,6 +200,25 @@ button { font: inherit; color: inherit; }
 .track i.neg { background: var(--red); }
 
 .chart { display: flex; gap: 5px; padding-top: 6px; }
+.hchart { margin-top: 12px; }
+.hplot { position: relative; height: 120px; border-bottom: 1px solid var(--line); }
+.hbars { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 2px; }
+.hb { flex: 1; height: 100%; padding: 0; border: 0; background: none; display: flex; align-items: flex-end; cursor: pointer; border-radius: 4px 4px 0 0; }
+@media (hover: hover) { .hb:hover { background: light-dark(#f1ece6, #2f2b33); } }
+.hb i { display: block; width: 100%; border-radius: 4px 4px 0 0; background: light-dark(#968e87, #8d8594); }
+.hb.ok i { background: var(--pos); }
+.hb.off i { opacity: .35; }
+.hb.sel i { box-shadow: 0 0 0 2px var(--card), 0 0 0 3px var(--ink); }
+.hline { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--ink); opacity: .7; pointer-events: none; z-index: 1; }
+.hticks { display: flex; gap: 2px; }
+.hticks small { flex: 1; font-size: 11px; color: var(--mute); text-align: center; white-space: nowrap; overflow: visible; width: 0; }
+.hsel { min-height: 2.6em; margin: 6px 0 0; }
+.hleg { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--mute); margin: 4px 0 0; }
+.hleg span { display: inline-flex; align-items: center; gap: 6px; }
+.hleg i { width: 12px; height: 12px; border-radius: 3px; background: light-dark(#968e87, #8d8594); }
+.hleg i.ok { background: var(--pos); }
+.hleg i.off { background: var(--pos); opacity: .35; }
+.hleg i.dash { height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--ink); opacity: .7; width: 16px; }
 .chart .col { flex: 1; max-width: 44px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .chart .area { height: 110px; width: 100%; display: flex; flex-direction: column; }
 .chart .up { display: flex; align-items: flex-end; border-bottom: 1px solid var(--mute); }
