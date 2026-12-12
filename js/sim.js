@@ -607,7 +607,7 @@ sim.player = dt => {
       if (b.kind === 'gig') {
         S.cash += b.pay; S.day.gig += b.pay; S.stats.gigs++; S.stats.gigEarn += b.pay;
         emit(`${b.label} concluído: +${U.money(b.pay)}`, 'good');
-      } else emit(b.label === 'Cochilando' ? 'Cochilo feito. Energia melhor.' : 'Bom dia! Energia recarregada.', 'good');
+      } else emit(b.label === 'Cochilando' ? 'Cochilo feito. Energia melhor.' : 'Bom dia! Energia recarregada.', 'note');
     }
   } else {
     let drain = 1.5 / 60;
@@ -668,7 +668,7 @@ sim.deliver = () => {
     s.pending = s.pending.filter(o => o.q > 0);
     if (got && !s.staff.some(e => e.role === 'repositor')) names.push(s.name);
   }
-  if (names.length) emit(`Entregas chegaram em ${names.join(', ')}. Reponha os expositores.`, 'info');
+  if (names.length) emit(`Entregas chegaram em ${names.join(', ')}. Reponha os expositores.`, 'note');
 };
 sim.target = (s, p) => s.target[p] != null ? s.target[p] : Math.max(20, Math.round(sim.dispCap(s, p) * 1.5));
 sim.autoOrder = () => {
@@ -683,7 +683,7 @@ sim.autoOrder = () => {
         if (!sim.order(s, p, need, false, true)) spent += before - st().cash;
       }
     }
-    if (spent > 0) emit(`Gerente de ${s.name} pediu ${U.money(spent)} em mercadorias para amanhã.`, 'info');
+    if (spent > 0) emit(`Gerente de ${s.name} pediu ${U.money(spent)} em mercadorias para amanhã.`, 'note');
   }
 };
 sim.hourly = () => {
@@ -701,6 +701,7 @@ sim.hourly = () => {
 sim.onDay = () => {
   const S = st(), d = S.day;
   const profit = d.rev + d.gig - d.cogs - d.wages - d.rent - d.mkt - d.other;
+  if (S.stores.length) emit(`Dia ${U.day(S.t) - 1} fechou com ${profit >= 0 ? 'lucro' : 'prejuízo'} de ${U.money(Math.abs(profit))} e ${U.num(d.cust)} clientes.`, profit >= 0 ? 'note' : 'info');
   S.history.push({ d: U.day(S.t) - 1, rev: d.rev, profit, worth: Math.round(DZ.worth()) });
   if (S.history.length > 60) S.history.shift();
   S.stats.bestDay = Math.max(S.stats.bestDay, profit);
@@ -720,7 +721,7 @@ sim.onDay = () => {
     for (const m of s.mkt) { const c = DZ.MKT[m.k].cost; S.cash -= c; S.day.mkt += c; }
     const absent = [];
     for (const e of s.staff) { e.absent = e.trait !== 'pontual' && Math.random() < .04; if (e.absent) absent.push(e.name); }
-    if (absent.length) emit(`${absent.join(' e ')} faltou hoje em ${s.name}.`, 'bad');
+    if (absent.length) emit(`${absent.length > 1 ? absent.slice(0, -1).join(', ') + ' e ' + absent[absent.length - 1] + ' faltaram' : absent[0] + ' faltou'} hoje em ${s.name}.`, 'bad');
   }
   if (S.cash < 0) { const i = -S.cash * .01; S.cash -= i; S.day.other += i; emit('Saldo negativo: o banco cobrou juros de cheque especial.', 'bad'); }
   const se = DZ.season(S.t);

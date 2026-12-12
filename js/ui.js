@@ -21,24 +21,98 @@ const chart = (vals, labels, tips) => {
 };
 
 /* ---------------- avisos ---------------- */
-UI.toast = (msg, kind) => {
+/* ---------------- avisos ----------------
+   tipos: bad (problema), good, info, note (rotina), goal, level
+   Avisos do jogo que chegam juntos viram um cartão só. Problemas, metas e níveis
+   ficam na tela até o jogador fechar; tudo fica guardado na central de avisos. */
+const LOG_MAX = 150;
+const STICKY = k => k === 'bad' || k === 'goal' || k === 'level';
+UI.pend = [];
+UI.toast = (msg, kind, opt) => {
+  if (!msg) return;
+  kind = kind || 'info';
+  UI.showToast([{ msg, kind }], Object.assign({ ms: kind === 'bad' ? 5000 : 3500 }, opt));
+};
+UI.showToast = (items, opt) => {
   const box = $('toasts');
-  if (!box || !msg) return;
+  if (!box || !items.length) return;
+  const top = items.find(i => i.kind === 'bad') || items.find(i => i.kind === 'level' || i.kind === 'goal') || items.find(i => i.kind === 'good') || items[0];
   const el = document.createElement('div');
-  el.className = 'toast ' + (kind || 'info');
-  el.textContent = msg;
+  el.className = `toast k-${top.kind}${opt.sticky ? ' sticky' : ''}`;
+  const x = '<button class="tx" data-a="toastClose" aria-label="Fechar aviso">×</button>';
+  el.innerHTML = items.length === 1 && !opt.title
+    ? `<p>${esc(items[0].msg)}</p>${x}`
+    : `<div class="th"><b>${esc(opt.title)}</b>${x}</div><ul>${items.map(i => `<li class="k-${i.kind}">${esc(i.msg)}</li>`).join('')}</ul>`
+      + (opt.log ? '<button class="tlink" data-a="openLog">Abrir central de avisos</button>' : '');
+  el._exp = opt.sticky ? Infinity : performance.now() + (opt.ms || 4500);
   box.prepend(el);
-  while (box.children.length > 3) box.lastChild.remove();
-  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, kind === 'bad' || kind === 'level' ? 6500 : 4500);
+  // até 4 cartões: sai primeiro o mais antigo que não é fixo (tudo continua na central)
+  while (box.children.length > 4) ([...box.children].reverse().find(k => !k.classList.contains('sticky')) || box.lastChild).remove();
+};
+UI.toastTick = now => {
+  const box = $('toasts');
+  if (!box) return;
+  const dt = now - (UI._tt || now);
+  UI._tt = now;
+  const hold = box.matches(':hover');
+  for (const el of box.children) {
+    if (hold) { el._exp += dt; continue; }
+    if (!el._gone && now > el._exp) { el._gone = true; el.classList.add('out'); setTimeout(() => el.remove(), 400); }
+  }
+  if (UI.pend.length && now - UI.pendAt > 300) UI.flush();
+};
+UI.flush = () => {
+  const items = UI.pend, st = S();
+  UI.pend = [];
+  const sticky = items.some(i => STICKY(i.kind));
+  if (items.length === 1) UI.showToast(items, { sticky, ms: items[0].kind === 'note' ? 3500 : 6500 });
+  else UI.showToast(items, { sticky, log: true, title: `Dia ${U.day(items[0].t)} · ${U.clock(items[0].t)} · ${items.length} avisos`, ms: 7000 + 1500 * items.length });
+  if (st.opts && st.opts.pauseAlerts && st.speed > 0 && items.some(i => i.kind === 'bad')) { UI._prevSpeed = st.speed; st.speed = 0; }
 };
 DZ.emit = (msg, kind) => {
   if (!msg) return;
-  UI.toast(msg, kind);
+  msg = msg.replace(/\.\.(\s|$)/g, '.$1');
   const st = S();
+  st.logN = (st.logN || 0) + 1;
+  const e = { n: st.logN, t: Math.floor(st.t), msg, kind: kind || 'info' };
   st.log = st.log || [];
-  st.log.unshift({ t: Math.floor(st.t), msg, kind });
-  if (st.log.length > 40) st.log.length = 40;
-  if (kind === 'goal' || kind === 'level') UI.render(true);
+  st.log.unshift(e);
+  if (st.log.length > LOG_MAX) st.log.length = LOG_MAX;
+  if (!UI.pend.length) UI.pendAt = performance.now();
+  UI.pend.push(e);
+  if (e.kind === 'goal' || e.kind === 'level') UI.render(true);
+};
+UI.unread = () => {
+  const st = S(), r = st.logRead || 0;
+  if (UI._unK === st.logN + ':' + r) return UI._un;
+  let n = 0, bad = false;
+  for (const e of st.log || []) { if (e.n <= r) break; if (e.kind !== 'note') { n++; if (e.kind === 'bad') bad = true; } }
+  UI._unK = st.logN + ':' + r;
+  return (UI._un = { n, bad });
+};
+UI.logFilter = 'all';
+const LOG_F = [['all', 'Todos'], ['bad', 'Problemas'], ['good', 'Boas notícias'], ['goal', 'Metas e níveis'], ['info', 'Cidade'], ['note', 'Rotina']];
+UI.logModal = () => {
+  const st = S(), f = UI.logFilter, read = UI._readBefore || 0, today = U.day(st.t);
+  const pass = e => f === 'all' || e.kind === f || (f === 'goal' && e.kind === 'level');
+  let html = '', day = null;
+  for (const e of (st.log || []).filter(pass)) {
+    const d = U.day(e.t);
+    if (d !== day) {
+      if (day !== null) html += '</ul>';
+      day = d;
+      html += `<h4 class="logday">${d === today ? 'Hoje · ' : d === today - 1 ? 'Ontem · ' : ''}Dia ${d}, ${U.DAYS[U.wd(e.t)].toLowerCase()}</h4><ul class="loglist">`;
+    }
+    html += `<li class="k-${e.kind}${e.n > read ? ' new' : ''}"><time>${U.clock(e.t)}</time><span>${esc(e.msg)}</span></li>`;
+  }
+  if (day !== null) html += '</ul>';
+  st.logRead = st.logN || 0;
+  UI.modal(`<h2>Central de avisos</h2>
+    <p class="small mute">Tudo o que aconteceu nos últimos dias, do mais novo para o mais antigo. O jogo fica pausado enquanto esta janela está aberta.</p>
+    <div class="chips wrap">${LOG_F.map(([k, n]) => `<button class="chip ${k === f ? 'on' : ''}" data-a="logFilter" data-f="${k}">${n}</button>`).join('')}</div>
+    <label class="toggle"><input type="checkbox" data-c="pauseAlerts" ${st.opts && st.opts.pauseAlerts ? 'checked' : ''}><span>Pausar o jogo quando chegar um problema (falta, multa, equipamento quebrado…)</span></label>
+    <div class="logbox">${html || '<p class="mute">Nenhum aviso aqui ainda.</p>'}</div>
+    <div class="btns"><button class="btn primary" data-a="closeModal">Fechar</button></div>`);
 };
 
 /* ---------------- diálogo ---------------- */
@@ -66,6 +140,10 @@ UI.top = () => {
   $('energy-num').textContent = Math.round(st.energy);
   $('worth').textContent = U.short(DZ.worth());
   $('lvl').textContent = DZ.level().name;
+  const un = UI.unread(), bd = $('unread');
+  bd.textContent = un.n > 99 ? '99+' : un.n;
+  bd.classList.toggle('hidden', !un.n);
+  bd.classList.toggle('bad', un.bad);
   const sp = st.player.busy && st.speed > 0 ? -1 : st.speed;
   document.querySelectorAll('#speed button').forEach(b => b.classList.toggle('on', +b.dataset.s === sp || (sp === -1 && b.dataset.s === 'busy')));
 };
@@ -168,6 +246,7 @@ UI.hint = () => {
 UI.tick = now => {
   UI.top();
   UI.hint();
+  UI.toastTick(now);
   if (now - UI.last > 250) { UI.last = now; UI.render(); }
 };
 
@@ -303,7 +382,7 @@ P.metas = () => {
     const isNext = next && next.id === g.id;
     return `<li class="goal ${done ? 'done' : ''} ${isNext ? 'next' : ''}"><i>${done ? '✓' : ''}</i><div><b>${esc(g.t)}</b>${isNext || done ? `<small>${done ? `Concluída no dia ${done}` : esc(g.d)}</small>` : ''}</div></li>`;
   }).join('');
-  const log = (st.log || []).slice(0, 12).map(l => `<li class="li ${l.kind}"><small>Dia ${U.day(l.t)} · ${U.clock(l.t)}</small><span>${esc(l.msg)}</span></li>`).join('');
+  const log = (st.log || []).filter(l => l.kind !== 'note').slice(0, 8).map(l => `<li class="li k-${l.kind}"><small>Dia ${U.day(l.t)} · ${U.clock(l.t)}</small><span>${esc(l.msg)}</span></li>`).join('');
   return `
   <section class="card"><h3>Metas</h3><ul class="goals">${list}</ul></section>
   <div class="stats3">
@@ -311,7 +390,7 @@ P.metas = () => {
     <div class="stat"><span>Clientes</span><b>${U.num(st.stats.customers)}</b></div>
     <div class="stat"><span>Faturamento</span><b>${U.short(st.stats.revenue)}</b></div>
   </div>
-  ${log ? `<section class="card"><h3>Últimas notícias</h3><ul class="list log">${log}</ul></section>` : ''}`;
+  ${log ? `<section class="card"><h3>Últimas notícias</h3><ul class="list log">${log}</ul><div class="btns"><button class="btn small" data-a="openLog">Ver todos os avisos</button></div></section>` : ''}`;
 };
 
 P.loja = s => {
@@ -595,6 +674,9 @@ const A = {
   confirmClose: () => { const s = cur(); UI.close(); const v = sim.closeStore(s); UI.toast(`${s.name} fechou. Você recebeu ${M(v)}.`, 'info'); UI.go('city'); },
   menu: () => UI.modal(`<h2>Menu</h2><p class="small">O jogo salva sozinho todo dia, neste navegador.</p>
     <div class="btns col"><button class="btn primary" data-a="closeModal">Continuar</button><button class="btn" data-a="help">Como jogar</button><button class="btn" data-a="save">Salvar agora</button><button class="btn danger" data-a="askNew">Novo jogo</button></div>`),
+  openLog: () => { UI._readBefore = S().logRead || 0; UI.logFilter = 'all'; UI.logModal(); },
+  logFilter: d => { UI.logFilter = d.f; UI.logModal(); },
+  toastClose: (d, b) => { const t = b.closest('.toast'); if (t) t.remove(); },
   save: () => { UI.close(); UI.toast(DZ.save() ? 'Jogo salvo.' : 'Este navegador não permite salvar.', 'info'); },
   askNew: () => UI.modal(`<h2>Começar do zero?</h2><p>Todo o progresso atual será apagado.</p><div class="btns"><button class="btn" data-a="closeModal">Cancelar</button><button class="btn danger" data-a="confirmNew">Apagar e recomeçar</button></div>`),
   confirmNew: () => { DZ.wipe(); DZ.newGame(); UI.place = null; UI.selItem = null; UI.close(); UI.ticker(); UI.welcome(); },
@@ -650,6 +732,7 @@ UI.bind = () => {
     else if (k === 'target' && s) s.target[el.dataset.p] = Math.max(0, Math.floor(+el.value || 0));
     else if (k === 'open' && s) { s.open = +el.value; if (s.close - s.open < 4) s.close = Math.min(24, s.open + 4); }
     else if (k === 'close' && s) { s.close = +el.value; if (s.close - s.open < 4) s.open = Math.max(5, s.close - 4); }
+    else if (k === 'pauseAlerts') S().opts.pauseAlerts = el.checked;
     else if (k === 'assign' && s) { const it = s.items.find(i => i.id === UI.selItem); if (it) sim.assignProd(s, it, el.value); }
     el.blur();
     UI.render(true);

@@ -60,7 +60,7 @@ DZ.newGame = () => {
     stores: [], nid: 1, districts: {}, candidates: [], history: [],
     day: DZ.blankDay(), week: { profit: 0 }, weather: 'sol', event: null,
     goals: {}, stats: { gigs: 0, gigEarn: 0, sales: 0, customers: 0, revenue: 0, hires: 0, bestDay: 0, bought: 0 },
-    peak: 4000, won: false, seen: {}, view: 'city', tab: 'voce', citySel: 'vila',
+    peak: 4000, won: false, seen: {}, log: [], logN: 0, logRead: 0, opts: { pauseAlerts: false }, view: 'city', tab: 'voce', citySel: 'vila',
   };
   for (const d of DZ.DISTRICTS) {
     const comp = {};
@@ -91,6 +91,9 @@ DZ.migrate = S => {
   S.stats = Object.assign({ gigs: 0, gigEarn: 0, sales: 0, customers: 0, revenue: 0, hires: 0, bestDay: 0, bought: 0 }, S.stats || {});
   S.day = Object.assign(DZ.blankDay(), S.day || {});
   S.player = Object.assign({ home: 'quarto', busy: null, reg: null }, S.player || {});
+  S.opts = Object.assign({ pauseAlerts: false }, S.opts || {});
+  S.log = S.log || [];
+  if (S.logN === undefined) { S.logN = S.log.length; S.log.forEach((e, i) => { e.n = S.logN - i; }); S.logRead = S.logN; }
   for (const s of S.stores) {
     s.today = Object.assign(DZ.blankToday(), s.today || {});
     s.mkt = s.mkt || []; s.pending = s.pending || []; s.target = s.target || {};
